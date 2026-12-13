@@ -1,0 +1,64 @@
+{
+  "version": "3.29",
+  "simulation_mode": true,
+  "report_dir": "reports",
+  "metadata": {
+    "sample_id": "",
+    "tester": "",
+    "notes": ""
+  },
+  "chamber": {
+    "use_chamber": true,
+    "model": "ESPEC SH-242",
+    "gpib_address": "GPIB0::1::INSTR",
+    "setpoint_c": 40.0,
+    "soak_time_min": 60,
+    "arrival_tolerance_c": 2.0,
+    "post_test_action": "OFF"
+  },
+  "psu": {
+    "model": "Keysight E3633A",
+    "gpib_address": "GPIB0::5::INSTR",
+    "channel": "OUT1",
+    "ovp_v": 25.0,
+    "ocp_a": 2.0
+  },
+  "datalogger": {
+    "model": "Yokogawa GP10",
+    "ip_address": "192.168.0.10",
+    "port": 34318,
+    "auto_sense_channels": true,
+    "scan_max_channels": 20,
+    "ambient_channel": "CH01",
+    "uut_channels": {
+      "CH02": "UUT 1",
+      "CH03": "UUT 2",
+      "CH04": "UUT 3"
+    }
+  },
+  "power_meter": {
+    "use_power_meter": false,
+    "model": "Yokogawa WT310E",
+    "gpib_address": "GPIB0::3::INSTR"
+  },
+  "test_params": {
+    "power_mode": "CP",
+    "target_power_w": 12.5,
+    "target_voltage_v": 10.0,
+    "multi_step_enabled": false,
+    "steps": [
+      5.0,
+      10.0,
+      15.0
+    ],
+    "sense_pulse_v": 1.0,
+    "sense_pulse_s": 3.0,
+    "grace_period_s": 5.0,
+    "sampling_interval_s": 10.0,
+    "comm_retry_count": 3,
+    "stability_rate_c_per_hr": 1.0,
+    "stability_hold_min": 60,
+    "max_timeout_min": 180,
+    "max_temp_cutoff_c": 130.0
+  }
+}

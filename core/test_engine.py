@@ -1,0 +1,783 @@
+import datetime
+import threading
+import time
+from collections import deque
+from pathlib import Path
+from typing import Any, Callable, Deque, Dict, List, Optional, Tuple
+
+from core.cp_controller import CPController
+from core.cv_controller import CVController
+from core.models import SafetyEvent, SampleRecord, TestSummary
+from core.safety_monitor import SafetyMonitor
+from core.system_guard import SystemGuard, play_alarm
+from drivers.chamber_sh242 import ChamberSH242
+from drivers.datalogger_lan import YokogawaDataloggerLAN
+from drivers.power_meter import YokogawaPowerMeter
+from drivers.psu_driver import KeysightPSU
+from drivers.simulator import LabSimulator
+from reporting.exporter import ReportExporter
+
+
+class SurfaceTempTestEngine:
+    """
+    Background worker engine for Surface Temperature Test Automation (v3.29).
+    Executes:
+      Init -> Chamber Soak (±2.0 C trigger) -> Sense Pulse (R_initial)
+      -> CV/CP Power Injection (Single or Multi-Step)
+      -> 10s Sampling + Mandatory Safety + Stability (±1.0 C/hr for 60 min, max 180 min)
+      -> Record R_final & Delta R% -> OUTP OFF -> Chamber Post-Test -> Export CSV/PNG/TXT
+    """
+
+    def __init__(
+        self,
+        settings: Dict[str, Any],
+        report_dir: Path,
+        on_event: Optional[Callable[[str, Any], None]] = None,
+        simulator: Optional[LabSimulator] = None,
+        fast_mode: bool = False,
+    ):
+        self.settings = settings
+        self.report_dir = Path(report_dir)
+        self.on_event = on_event or (lambda evt, payload: None)
+        self.fast_mode = fast_mode  # Used for automated unit/stress tests
+
+        self.sim = simulator or LabSimulator(manual_step=fast_mode)
+        if fast_mode:
+            self.sim.manual_step = True
+        self.guard = SystemGuard()
+
+        self.chamber: Optional[ChamberSH242] = None
+        self.psu: Optional[KeysightPSU] = None
+        self.datalogger: Optional[YokogawaDataloggerLAN] = None
+        self.power_meter: Optional[YokogawaPowerMeter] = None
+
+        self.exporter: Optional[ReportExporter] = None
+        self._thread: Optional[threading.Thread] = None
+
+        # Control flags
+        self._running = False
+        self._emergency_stop_event = threading.Event()
+        self._pause_event = threading.Event()
+        self._pause_reason = ""
+
+        # Runtime state
+        self.termination_status = "IDLE"
+        self.last_summary: Optional[TestSummary] = None
+        self._sample_count = 0
+        self._sim_elapsed_s = 0.0
+
+    @property
+    def is_running(self) -> bool:
+        return self._running
+
+    @property
+    def is_paused(self) -> bool:
+        return self._pause_event.is_set()
+
+    def _emit(self, event_type: str, payload: Any) -> None:
+        try:
+            self.on_event(event_type, payload)
+        except Exception:
+            pass
+
+    def _log(self, tag: str, message: str, level: str = "INFO") -> None:
+        ts = datetime.datetime.now().strftime("%H:%M:%S")
+        self._emit("log", {"timestamp": ts, "tag": tag, "message": message, "level": level})
+
+    def _set_status(self, text: str, color: str = "green") -> None:
+        self._emit("status", {"text": text, "color": color})
+
+    def build_drivers(self) -> None:
+        sim_mode = bool(self.settings.get("simulation_mode", True))
+        retry = int(self.settings["test_params"].get("comm_retry_count", 3))
+
+        ch_cfg = self.settings["chamber"]
+        self.chamber = ChamberSH242(
+            gpib_address=ch_cfg["gpib_address"],
+            simulation=sim_mode,
+            simulator=self.sim,
+            retry_count=retry,
+        )
+
+        psu_cfg = self.settings["psu"]
+        self.psu = KeysightPSU(
+            model=psu_cfg["model"],
+            gpib_address=psu_cfg["gpib_address"],
+            channel=psu_cfg["channel"],
+            simulation=sim_mode,
+            simulator=self.sim,
+            retry_count=retry,
+        )
+        self.guard.register_emergency_shutdown(self.psu.output_off)
+
+        dl_cfg = self.settings["datalogger"]
+        self.datalogger = YokogawaDataloggerLAN(
+            model=dl_cfg["model"],
+            ip_address=dl_cfg["ip_address"],
+            port=int(dl_cfg.get("port", 34318)),
+            simulation=sim_mode,
+            simulator=self.sim,
+            retry_count=retry,
+        )
+
+        pm_cfg = self.settings["power_meter"]
+        self.power_meter = YokogawaPowerMeter(
+            model=pm_cfg["model"],
+            gpib_address=pm_cfg["gpib_address"],
+            simulation=sim_mode,
+            simulator=self.sim,
+            retry_count=retry,
+        )
+
+    def connect_and_verify(self) -> Dict[str, Any]:
+        """Connects enabled instruments and runs Datalogger Auto-Sense Channel."""
+        self.build_drivers()
+        info: Dict[str, Any] = {}
+
+        if self.settings["chamber"]["use_chamber"]:
+            info["chamber"] = self.chamber.connect()
+        info["psu"] = self.psu.connect()
+        info["datalogger"] = self.datalogger.connect()
+
+        if self.settings["power_meter"]["use_power_meter"]:
+            info["power_meter"] = self.power_meter.connect()
+
+        # Auto-Sense Channel (v3.25+)
+        if self.settings["datalogger"].get("auto_sense_channels", True):
+            max_ch = int(self.settings["datalogger"].get("scan_max_channels", 20))
+            amb_ch, uut_map = self.datalogger.auto_sense_channels(max_channels=max_ch)
+            if amb_ch and uut_map:
+                self.settings["datalogger"]["ambient_channel"] = amb_ch
+                self.settings["datalogger"]["uut_channels"] = uut_map
+                info["auto_sense"] = {"ambient": amb_ch, "uuts": uut_map}
+
+        return info
+
+    def start(self) -> None:
+        if self._running:
+            return
+        self._emergency_stop_event.clear()
+        self._pause_event.clear()
+        self._pause_reason = ""
+        self._running = True
+        self._thread = threading.Thread(target=self._run_sequence, daemon=True)
+        self._thread.start()
+
+    def run_blocking(self) -> TestSummary:
+        """Synchronous execution helper for automated integration/stress tests."""
+        self._emergency_stop_event.clear()
+        self._pause_event.clear()
+        self._pause_reason = ""
+        self._running = True
+        self._run_sequence()
+        return self.last_summary
+
+    def toggle_pause(self) -> bool:
+        if not self._running:
+            return False
+        if self._pause_event.is_set():
+            self._pause_event.clear()
+            self._pause_reason = ""
+            self._log("CONTROL", "Ujian disambung semula oleh Tester (RESUME).")
+            self._set_status("TESTING (RESUMED)", "green")
+            return False
+        else:
+            self._pause_event.set()
+            self._pause_reason = "MANUAL"
+            self._log("CONTROL", "Ujian di-PAUSE oleh Tester (PSU kekal ON).", "WARNING")
+            self._set_status("PAUSED (TESTER)", "orange")
+            return True
+
+    def resume(self) -> None:
+        if self._running and self._pause_event.is_set():
+            self._pause_event.clear()
+            self._pause_reason = ""
+            self._log("CONTROL", "Ujian disambung semula (RESUME).")
+            self._set_status("TESTING (RESUMED)", "green")
+
+    def emergency_stop(self) -> None:
+        """Immediate Emergency Stop (v3.28/v3.29): bypasses loop & sends OUTP OFF."""
+        self._emergency_stop_event.set()
+        self._pause_event.clear()
+        if self.psu is not None:
+            self.psu.output_off()
+        self._log("EMERGENCY", "EMERGENCY STOP (TESTER) diaktifkan — OUTP OFF dihantar serta-merta!", "ERROR")
+        self._set_status("EMERGENCY STOP (TESTER)", "red")
+
+    def _sleep_interruptible(self, seconds: float) -> bool:
+        """Sleeps in small slices so EMERGENCY STOP responds instantly. Returns False if stopped."""
+        if self.fast_mode:
+            if self._emergency_stop_event.is_set():
+                return False
+            self._sim_elapsed_s += seconds
+            self.sim.step_physics(dt_override_s=seconds)
+            return True
+
+        end_t = time.monotonic() + max(0.0, seconds)
+        while time.monotonic() < end_t:
+            if self._emergency_stop_event.is_set():
+                return False
+            time.sleep(min(0.1, max(0.01, end_t - time.monotonic())))
+        return not self._emergency_stop_event.is_set()
+
+    def _read_vip(self) -> Tuple[float, float, float]:
+        if self.settings["power_meter"]["use_power_meter"] and self.power_meter and self.power_meter.connected:
+            return self.power_meter.measure_vip()
+        return self.psu.measure_vip()
+
+    @staticmethod
+    def _compute_rate_c_per_hr(history: Deque[Tuple[float, float]], window_s: float = 600.0) -> Optional[float]:
+        """Calculates linear temperature drift rate in C/hr over recent window (default 10 min)."""
+        if len(history) < 2:
+            return None
+        t_latest, val_latest = history[-1]
+        # Find earliest sample within window
+        t_ref, val_ref = history[0]
+        for t_i, v_i in history:
+            if (t_latest - t_i) <= window_s:
+                t_ref, val_ref = t_i, v_i
+                break
+        dt_s = t_latest - t_ref
+        if dt_s < 10.0:
+            return None
+        return round(((val_latest - val_ref) / dt_s) * 3600.0, 3)
+
+    def _run_sequence(self) -> None:
+        start_dt = datetime.datetime.now()
+        start_mono = time.monotonic()
+        self._sim_elapsed_s = 0.0
+        self._sample_count = 0
+
+        def get_elapsed() -> float:
+            return self._sim_elapsed_s if self.fast_mode else (time.monotonic() - start_mono)
+
+        meta = self.settings.get("metadata", {})
+        sample_id = meta.get("sample_id", "").strip() or "UUT"
+        tester_name = meta.get("tester", "").strip() or "Tester"
+        notes_text = meta.get("notes", "").strip()
+
+        ch_cfg = self.settings["chamber"]
+        psu_cfg = self.settings["psu"]
+        dl_cfg = self.settings["datalogger"]
+        tp = self.settings["test_params"]
+
+        use_chamber = bool(ch_cfg["use_chamber"])
+        chamber_sp = float(ch_cfg["setpoint_c"])
+        soak_min = float(ch_cfg["soak_time_min"])
+        arrival_tol = float(ch_cfg.get("arrival_tolerance_c", 2.0))
+        post_action = ch_cfg.get("post_test_action", "OFF")
+
+        ambient_ch = dl_cfg["ambient_channel"]
+        uut_labels: Dict[str, str] = dict(dl_cfg["uut_channels"])
+        all_channels = [ambient_ch] + list(uut_labels.keys())
+
+        power_mode = tp["power_mode"].upper()
+        if tp.get("multi_step_enabled", False) and tp.get("steps"):
+            target_steps = [float(x) for x in tp["steps"]]
+        else:
+            target_steps = [float(tp["target_power_w"] if power_mode == "CP" else tp["target_voltage_v"])]
+
+        sampling_s = max(1.0, float(tp.get("sampling_interval_s", 10.0)))
+        stab_rate_limit = float(tp.get("stability_rate_c_per_hr", 1.0))
+        stab_hold_s = float(tp.get("stability_hold_min", 60)) * 60.0
+        max_timeout_s = float(tp.get("max_timeout_min", 180)) * 60.0
+
+        ambient_init_c: Optional[float] = None
+        r_initial_ohm: Optional[float] = None
+        r_final_ohm: Optional[float] = None
+        delta_r_pct: Optional[float] = None
+        power_inj_elapsed_s: Optional[float] = None
+
+        compliance_warnings: List[str] = []
+        safety_events_log: List[str] = []
+        peak_uut_temps: Dict[str, float] = {}
+        final_uut_temps: Dict[str, Optional[float]] = {ch: None for ch in uut_labels}
+        final_rates: Dict[str, Optional[float]] = {ch: None for ch in uut_labels}
+
+        self.termination_status = "COMPLETED"
+        self.guard.enable_keep_awake()
+
+        try:
+            # Ensure drivers connected
+            if self.psu is None or not self.psu.connected or self.datalogger is None or not self.datalogger.connected:
+                self.connect_and_verify()
+
+            # Re-read channels in case Auto-Sense updated them
+            ambient_ch = self.settings["datalogger"]["ambient_channel"]
+            uut_labels = dict(self.settings["datalogger"]["uut_channels"])
+            all_channels = [ambient_ch] + list(uut_labels.keys())
+
+            if not uut_labels:
+                raise RuntimeError("Tiada saluran UUT aktif dikesan pada Datalogger!")
+
+            # Configure PSU safety limits
+            self.psu.configure_limits(ovp_v=float(psu_cfg["ovp_v"]), ocp_a=float(psu_cfg["ocp_a"]))
+
+            # Initialize streaming CSV exporter
+            self.exporter = ReportExporter(
+                report_dir=self.report_dir,
+                sample_id=sample_id,
+                ambient_channel=ambient_ch,
+                uut_labels=uut_labels,
+                start_dt=start_dt,
+            )
+            self.exporter.open_csv_stream()
+
+            # Mandatory Background Safety Monitor
+            safety = SafetyMonitor(
+                max_temp_cutoff_c=float(tp.get("max_temp_cutoff_c", 130.0)),
+                grace_period_s=float(tp.get("grace_period_s", 5.0)),
+                ocp_limit_a=float(psu_cfg["ocp_a"]),
+            )
+
+            # -------------------------------------------------
+            # STEP 1: Pre-Test Initialization & TC Burnout Check
+            # -------------------------------------------------
+            self._set_status("INITIALIZING", "blue")
+            self._log("INIT", f"Memulakan ujian untuk Sample ID: {sample_id} | Tester: {tester_name}")
+
+            init_temps = self.datalogger.read_channels(all_channels)
+            ambient_init_c = init_temps.get(ambient_ch)
+            if ambient_init_c is None:
+                raise RuntimeError(f"TC Burnout/Open dikesan pada saluran Ambient ({ambient_ch})!")
+            for ch in uut_labels:
+                if init_temps.get(ch) is None:
+                    raise RuntimeError(f"TC Burnout/Open dikesan pada saluran {ch} ({uut_labels[ch]})!")
+
+            self._log("INIT", f"Suhu Ambient Awal (T_amb,init): {ambient_init_c:.2f} °C | TC Semua OK.")
+            self._emit("init_ambient", ambient_init_c)
+
+            # -------------------------------------------------
+            # STEP 2: Optional Chamber Soak (Arrival Tolerance ±2.0 C)
+            # -------------------------------------------------
+            if use_chamber and soak_min > 0:
+                self._set_status("CHAMBER RAMPING", "blue")
+                self.chamber.set_temperature(chamber_sp)
+                self.chamber.start_chamber()
+                self._log(
+                    "CHAMBER",
+                    f"Chamber ON -> Setpoint {chamber_sp:.1f} °C. "
+                    f"Menunggu suhu masuk julat ±{arrival_tol:.1f} °C sebelum mula pemasa soak.",
+                )
+
+                soak_started_at: Optional[float] = None
+                soak_duration_s = soak_min * 60.0
+
+                while not self._emergency_stop_event.is_set():
+                    elapsed = get_elapsed()
+                    ch_t = self.chamber.read_temperature()
+                    temps = self.datalogger.read_channels(all_channels)
+                    amb_t = temps.get(ambient_ch)
+                    uut_t = {ch: temps.get(ch) for ch in uut_labels}
+
+                    # Mandatory TC open/overtemp check even during soak
+                    evts = safety.evaluate(elapsed, amb_t, uut_t, 0.0, 0.0, 0.0, psu_on=False)
+                    abort_evt = next((e for e in evts if e.severity == "ABORT"), None)
+                    if abort_evt:
+                        self._handle_abort(abort_evt, safety_events_log)
+                        break
+
+                    phase_name = "CHAMBER_RAMP"
+                    phase_elapsed = elapsed
+
+                    if soak_started_at is None:
+                        if abs(ch_t - chamber_sp) <= arrival_tol:
+                            soak_started_at = elapsed
+                            self._set_status(f"CHAMBER SOAK ({soak_min:.0f}m)", "blue")
+                            self._log(
+                                "CHAMBER",
+                                f"Suhu chamber capai {ch_t:.1f} °C (dalam ±{arrival_tol:.1f} °C). "
+                                f"Pemasa soak {soak_min:.0f} minit bermula.",
+                            )
+                    else:
+                        phase_name = "CHAMBER_SOAK"
+                        phase_elapsed = elapsed - soak_started_at
+
+                    rec = self._build_and_record_sample(
+                        elapsed=elapsed,
+                        phase=phase_name,
+                        step_idx=0,
+                        step_total=len(target_steps),
+                        ch_temp=ch_t,
+                        amb_temp=amb_t,
+                        uut_temps=uut_t,
+                        v=0.0,
+                        i=0.0,
+                        p=0.0,
+                        r_ohm=None,
+                        max_rate=None,
+                        peak_tracker=peak_uut_temps,
+                    )
+                    self._emit("sample", {"record": rec, "phase_elapsed_s": phase_elapsed, "r_initial": None})
+
+                    if soak_started_at is not None and (elapsed - soak_started_at) >= soak_duration_s:
+                        self._log("SOAK", f"Chamber soak {soak_min:.0f} minit selesai.")
+                        break
+
+                    if not self._sleep_interruptible(sampling_s):
+                        break
+
+                if self._emergency_stop_event.is_set() or self.termination_status.startswith("ABORTED"):
+                    pass
+                else:
+                    pass
+            elif use_chamber:
+                self.chamber.set_temperature(chamber_sp)
+                self.chamber.start_chamber()
+                self._log("CHAMBER", f"Chamber ON pada {chamber_sp:.1f} °C (Soak Time = 0 min, teruskan).")
+
+            # Abort/Emergency gate before Sense Pulse
+            if self._emergency_stop_event.is_set():
+                self.termination_status = "EMERGENCY STOP (TESTER)"
+            elif not self.termination_status.startswith("ABORTED"):
+                # -------------------------------------------------
+                # STEP 3: Low-Power Sense Pulse (R_initial)
+                # -------------------------------------------------
+                self._set_status("SENSE PULSE", "blue")
+                sp_v = float(tp.get("sense_pulse_v", 1.0))
+                sp_s = float(tp.get("sense_pulse_s", 3.0))
+                r_initial_ohm, v_sp, i_sp = self.psu.run_sense_pulse(
+                    voltage_v=sp_v,
+                    duration_s=sp_s,
+                    sleep_fn=self._sleep_interruptible,
+                )
+                self._log(
+                    "SENSE",
+                    f"Low-Power Sense Pulse ({sp_v:.2f}V, {sp_s:.1f}s): "
+                    f"V={v_sp:.3f}V, I={i_sp:.4f}A -> R_initial = {r_initial_ohm:.4f} Ω",
+                )
+                self._emit("r_initial", r_initial_ohm)
+
+                # -------------------------------------------------
+                # STEP 4: Main Power Injection (Single or Multi-Step)
+                # -------------------------------------------------
+                cv_ctrl = CVController(self.psu)
+                cp_ctrl = CPController(self.psu, soft_start_ratio=0.90)
+
+                power_inj_elapsed_s = get_elapsed()
+                self._emit("power_started", power_inj_elapsed_s)
+
+                for step_idx, target_val in enumerate(target_steps, start=1):
+                    if self._emergency_stop_event.is_set() or self.termination_status.startswith("ABORTED"):
+                        break
+
+                    step_start_elapsed = get_elapsed()
+                    unit = "W" if power_mode == "CP" else "V"
+                    self._set_status(f"TESTING - STEP {step_idx}/{len(target_steps)}", "green")
+
+                    # Read initial temps for this step
+                    pre_step_temps = self.datalogger.read_channels(all_channels)
+                    pre_uut = {ch: pre_step_temps.get(ch) for ch in uut_labels}
+                    safety.reset_for_step(step_start_elapsed, r_initial_ohm, pre_uut)
+
+                    if power_mode == "CP":
+                        v_ideal, v_soft = cp_ctrl.start_step(target_val, r_initial_ohm)
+                        self._log(
+                            "POWER",
+                            f"Step {step_idx}/{len(target_steps)} [CP {target_val:.2f}W]: "
+                            f"V_start = {v_ideal:.3f}V (90% Soft-Start = {v_soft:.3f}V). Grace Period {safety.grace_period_s:.0f}s.",
+                        )
+                    else:
+                        v_applied = cv_ctrl.start_step(target_val)
+                        self._log(
+                            "POWER",
+                            f"Step {step_idx}/{len(target_steps)} [CV {target_val:.2f}V]: "
+                            f"PSU ON pada {v_applied:.3f}V. Grace Period {safety.grace_period_s:.0f}s.",
+                        )
+
+                    # Per-step stability tracking
+                    rate_history: Dict[str, Deque[Tuple[float, float]]] = {
+                        ch: deque(maxlen=120) for ch in uut_labels
+                    }
+                    stable_since: Optional[float] = None
+                    compliance_logged_this_step = False
+                    was_paused_prev = False
+
+                    while not self._emergency_stop_event.is_set():
+                        elapsed = get_elapsed()
+                        step_elapsed = elapsed - step_start_elapsed
+                        currently_paused = self._pause_event.is_set()
+
+                        if was_paused_prev and not currently_paused:
+                            safety.clear_history_after_resume()
+                            stable_since = None  # Reset stability hold after reattaching TC
+                        was_paused_prev = currently_paused
+
+                        ch_t = self.chamber.read_temperature() if use_chamber else None
+                        temps = self.datalogger.read_channels(all_channels)
+                        amb_t = temps.get(ambient_ch)
+                        uut_t = {ch: temps.get(ch) for ch in uut_labels}
+                        v_m, i_m, p_m = self._read_vip()
+                        r_live = round(v_m / i_m, 4) if i_m > 1e-4 else None
+
+                        # Mandatory Safety Check (100% ON even when paused)
+                        events = safety.evaluate(
+                            elapsed_s=elapsed,
+                            ambient_temp_c=amb_t,
+                            uut_temps_c=uut_t,
+                            v_meas=v_m,
+                            i_meas=i_m,
+                            p_meas=p_m,
+                            psu_on=True,
+                            is_paused=currently_paused,
+                        )
+
+                        aborted = False
+                        for evt in events:
+                            if evt.severity == "ABORT":
+                                self._handle_abort(evt, safety_events_log)
+                                aborted = True
+                                break
+                            elif evt.severity == "PAUSE" and not currently_paused:
+                                self._pause_event.set()
+                                self._pause_reason = evt.code
+                                currently_paused = True
+                                safety_events_log.append(f"[{evt.code}] {evt.message}")
+                                self._log("SAFETY", evt.message, "WARNING")
+                                self._set_status("PAUSED - TC DETACHED (PSU ON)", "orange")
+                                play_alarm("pause")
+                                self._emit("alert", {"severity": "PAUSE", "code": evt.code, "message": evt.message})
+                            elif evt.severity == "WARNING":
+                                safety_events_log.append(f"[{evt.code}] {evt.message}")
+                                self._log("WARNING", evt.message, "WARNING")
+
+                        if aborted:
+                            break
+
+                        # Control loop update (isolated CV vs CP)
+                        if power_mode == "CP":
+                            _, in_comp, comp_reason = cp_ctrl.update(v_m, i_m, p_m)
+                        else:
+                            _, in_comp, comp_reason = cv_ctrl.update(v_m, i_m, p_m)
+
+                        note_str = ""
+                        if in_comp:
+                            note_str = f"PSU_COMPLIANCE: {comp_reason}"
+                            if not compliance_logged_this_step:
+                                warn_msg = f"[WARNING] PSU Compliance Reached ({comp_reason}) — Ujian diteruskan (Pilihan A)."
+                                compliance_warnings.append(warn_msg)
+                                self._log("COMPLIANCE", warn_msg, "WARNING")
+                                compliance_logged_this_step = True
+
+                        # Update temperature history & stability rate (only when not paused)
+                        max_abs_rate: Optional[float] = None
+                        all_channels_stable = True
+
+                        for ch, t_val in uut_t.items():
+                            final_uut_temps[ch] = t_val
+                            if t_val is None:
+                                all_channels_stable = False
+                                continue
+                            rate_history[ch].append((elapsed, t_val))
+                            rate = self._compute_rate_c_per_hr(rate_history[ch])
+                            final_rates[ch] = rate
+                            if rate is None:
+                                all_channels_stable = False
+                            else:
+                                if max_abs_rate is None or abs(rate) > abs(max_abs_rate):
+                                    max_abs_rate = rate
+                                if abs(rate) > stab_rate_limit:
+                                    all_channels_stable = False
+
+                        rec = self._build_and_record_sample(
+                            elapsed=elapsed,
+                            phase=f"PAUSED ({self._pause_reason})" if currently_paused else f"STEP_{step_idx}_{power_mode}_{target_val}{unit}",
+                            step_idx=step_idx,
+                            step_total=len(target_steps),
+                            ch_temp=ch_t,
+                            amb_temp=amb_t,
+                            uut_temps=uut_t,
+                            v=v_m,
+                            i=i_m,
+                            p=p_m,
+                            r_ohm=r_live,
+                            max_rate=max_abs_rate,
+                            peak_tracker=peak_uut_temps,
+                            notes=note_str,
+                        )
+                        self._emit("sample", {
+                            "record": rec,
+                            "phase_elapsed_s": step_elapsed,
+                            "r_initial": r_initial_ohm,
+                            "rates": dict(final_rates),
+                        })
+
+                        # Record hot R_final right before potential completion
+                        if r_live is not None:
+                            r_final_ohm = r_live
+
+                        if not currently_paused:
+                            # Stability criterion: <= ±1.0 C/hr held continuously for 1 full hour
+                            if all_channels_stable and max_abs_rate is not None:
+                                if stable_since is None:
+                                    stable_since = elapsed
+                                    self._log(
+                                        "STABILITY",
+                                        f"Kadar suhu semua UUT <= ±{stab_rate_limit:.1f} °C/jam. "
+                                        f"Memulakan kiraan kestabilan {stab_hold_s/60.0:.0f} minit.",
+                                    )
+                                elif (elapsed - stable_since) >= stab_hold_s:
+                                    self._log(
+                                        "STABILITY",
+                                        f"Step {step_idx}/{len(target_steps)} STABIL sepenuhnya "
+                                        f"(kekal <= ±{stab_rate_limit:.1f} °C/jam selama {stab_hold_s/60.0:.0f} minit).",
+                                    )
+                                    break
+                            else:
+                                stable_since = None
+
+                            # Max Timeout check (3 hours per phase)
+                            if step_elapsed >= max_timeout_s:
+                                self._log(
+                                    "TIMEOUT",
+                                    f"Had masa maksimum ({max_timeout_s/60.0:.0f} minit) tercapai untuk Step {step_idx}.",
+                                    "WARNING",
+                                )
+                                if step_idx == len(target_steps):
+                                    self.termination_status = "COMPLETED (MAX TIMEOUT)"
+                                break
+
+                        if not self._sleep_interruptible(sampling_s):
+                            break
+
+                    if self._emergency_stop_event.is_set():
+                        self.termination_status = "EMERGENCY STOP (TESTER)"
+                        break
+
+            # Compute final Delta R%
+            if r_initial_ohm and r_final_ohm:
+                delta_r_pct = round(((r_final_ohm - r_initial_ohm) / r_initial_ohm) * 100.0, 2)
+
+        except Exception as exc:
+            self.termination_status = f"ABORTED - ERROR ({exc})"
+            safety_events_log.append(f"[SYSTEM_ERROR] {exc}")
+            self._log("ERROR", f"Ralat sistem: {exc}", "ERROR")
+            self._set_status("ERROR / ABORTED", "red")
+            play_alarm("abort")
+            self._emit("alert", {"severity": "ABORT", "code": "SYSTEM_ERROR", "message": str(exc)})
+        finally:
+            # Mandatory Safe Shutdown
+            if self.psu is not None:
+                self.psu.output_off()
+                self._log("POWER", "PSU OUTP OFF dilaksanakan dengan selamat.")
+
+            if use_chamber and self.chamber is not None and self.chamber.connected:
+                if self.termination_status.startswith("ABORTED") or self.termination_status.startswith("EMERGENCY"):
+                    self.chamber.stop_chamber()
+                    self._log("CHAMBER", "Chamber dimatikan ke mod selamat (STANDBY).")
+                else:
+                    self.chamber.apply_post_test_action(post_action)
+                    self._log("CHAMBER", f"Tindakan pasca-ujian chamber dilaksanakan: {post_action}")
+
+            self.guard.disable_keep_awake()
+
+            end_dt = datetime.datetime.now()
+            total_dur = get_elapsed()
+
+            summary = TestSummary(
+                sample_id=sample_id,
+                tester=tester_name,
+                notes=notes_text,
+                start_time=start_dt.strftime("%Y-%m-%d %H:%M:%S"),
+                end_time=end_dt.strftime("%Y-%m-%d %H:%M:%S"),
+                total_duration_s=total_dur,
+                termination_status=self.termination_status,
+                power_mode=power_mode,
+                target_steps=target_steps,
+                chamber_used=use_chamber,
+                chamber_setpoint_c=chamber_sp,
+                chamber_soak_min=soak_min,
+                post_test_action=post_action,
+                ambient_init_c=ambient_init_c,
+                r_initial_ohm=r_initial_ohm,
+                r_final_ohm=r_final_ohm,
+                delta_r_pct=delta_r_pct,
+                ambient_channel=ambient_ch,
+                uut_labels=uut_labels,
+                final_uut_temps_c=final_uut_temps,
+                peak_uut_temps_c=peak_uut_temps,
+                final_rates_c_per_hr=final_rates,
+                compliance_warnings=compliance_warnings,
+                safety_events=safety_events_log,
+                power_injection_elapsed_s=power_inj_elapsed_s,
+            )
+
+            if self.exporter is not None:
+                self.exporter.close_csv_stream()
+                csv_p, png_p, txt_p = self.exporter.finalize_reports(summary)
+                summary.csv_path = str(csv_p)
+                summary.png_path = str(png_p)
+                summary.txt_path = str(txt_p)
+                self._log("REPORT", f"Laporan dijana: {Path(txt_p).name}, {Path(csv_p).name}, {Path(png_p).name}")
+
+            self.last_summary = summary
+            self._running = False
+
+            if self.termination_status.startswith("COMPLETED"):
+                self._set_status("COMPLETED", "green")
+            elif self.termination_status.startswith("EMERGENCY"):
+                self._set_status("EMERGENCY STOP (TESTER)", "red")
+            elif self.termination_status.startswith("ABORTED"):
+                self._set_status(self.termination_status[:34], "red")
+
+            self._emit("finished", summary)
+
+    def _handle_abort(self, evt: SafetyEvent, safety_events_log: List[str]) -> None:
+        if self.psu is not None:
+            self.psu.output_off()
+        self.termination_status = f"ABORTED - {evt.code}"
+        safety_events_log.append(f"[{evt.code}] {evt.message}")
+        self._log("SAFETY", f"AUTO-ABORT: {evt.message}", "ERROR")
+        self._set_status(f"ABORTED - {evt.code}", "red")
+        play_alarm("abort")
+        self._emit("alert", {"severity": "ABORT", "code": evt.code, "message": evt.message})
+
+    def _build_and_record_sample(
+        self,
+        elapsed: float,
+        phase: str,
+        step_idx: int,
+        step_total: int,
+        ch_temp: Optional[float],
+        amb_temp: Optional[float],
+        uut_temps: Dict[str, Optional[float]],
+        v: float,
+        i: float,
+        p: float,
+        r_ohm: Optional[float],
+        max_rate: Optional[float],
+        peak_tracker: Dict[str, float],
+        notes: str = "",
+    ) -> SampleRecord:
+        peak_val: Optional[float] = None
+        peak_ch = ""
+        for ch, t_val in uut_temps.items():
+            if t_val is not None:
+                if ch not in peak_tracker or t_val > peak_tracker[ch]:
+                    peak_tracker[ch] = t_val
+                if peak_val is None or t_val > peak_val:
+                    peak_val = t_val
+                    peak_ch = ch
+
+        rec = SampleRecord(
+            timestamp=datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            elapsed_s=round(elapsed, 1),
+            phase=phase,
+            step_index=step_idx,
+            step_total=step_total,
+            chamber_temp_c=ch_temp,
+            ambient_temp_c=amb_temp,
+            uut_temps_c=uut_temps,
+            voltage_v=v,
+            current_a=i,
+            power_w=p,
+            resistance_ohm=r_ohm,
+            peak_uut_c=peak_val,
+            peak_uut_ch=peak_ch,
+            max_rate_c_per_hr=max_rate,
+            notes=notes,
+        )
+        if self.exporter is not None:
+            self.exporter.append_sample(rec)
+        self._sample_count += 1
+        return rec
