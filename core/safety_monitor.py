@@ -10,7 +10,7 @@ class SafetyMonitor:
     Covers:
       1. TC Open / TC Burn -> AUTO-ABORT (OUTP OFF)
       2. Component Burn (Open, Short, Over-Temp, Thermal Spike) -> AUTO-ABORT (OUTP OFF)
-      3. TC Detached -> AUTO-PAUSE (PSU stays ON) + Visual & Audio Alarm
+      3. TC Detached -> AUTO-ABORT (OUTP OFF) + Visual & Audio Alarm
       4. No Temp Rise (Loose TC after 5 min) -> Visual/Log Warning only
     """
 
@@ -47,10 +47,6 @@ class SafetyMonitor:
         }
         self.no_temp_rise_warned = {ch: False for ch in current_uut_temps}
 
-    def clear_history_after_resume(self) -> None:
-        """Clears short-term slope buffer after Tester reattaches TC and clicks RESUME."""
-        self._temp_history.clear()
-
     def evaluate(
         self,
         elapsed_s: float,
@@ -60,12 +56,11 @@ class SafetyMonitor:
         i_meas: float,
         p_meas: float,
         psu_on: bool,
-        is_paused: bool = False,
     ) -> List[SafetyEvent]:
         events: List[SafetyEvent] = []
 
         # -----------------------------------------------------
-        # 1. TC Open / TC Burn (Always active, even when paused)
+        # 1. TC Open / TC Burn
         # -----------------------------------------------------
         if ambient_temp_c is None:
             events.append(
@@ -192,18 +187,18 @@ class SafetyMonitor:
                 )
                 return events
 
-            # TC Detached -> AUTO-PAUSE (PSU stays ON) + Alarm (skip if already paused)
-            if not is_paused and p_meas > 0.2:
+            # TC Detached -> AUTO-ABORT (OUTP OFF) + Alarm
+            if p_meas > 0.2:
                 was_heated = prev_val > (ambient_temp_c + 10.0)
                 if was_heated and rate_c_per_min <= -8.0 and (prev_val - temp) >= 1.5:
                     events.append(
                         SafetyEvent(
-                            severity="PAUSE",
+                            severity="ABORT",
                             code="TC_DETACHED",
                             message=(
                                 f"TC Detached detected on {ch}: Temperature dropped rapidly "
                                 f"({rate_c_per_min:.1f} °C/min from {prev_val:.1f} °C to {temp:.1f} °C). "
-                                "Test PAUSED (PSU remains ON). Please reconnect the TC and press RESUME."
+                                "Test AUTO-ABORTED (OUTP OFF)."
                             ),
                             channel=ch,
                         )
@@ -212,7 +207,7 @@ class SafetyMonitor:
         # -----------------------------------------------------
         # 5. Early Loose TC (No Temp Rise after 5 minutes)
         # -----------------------------------------------------
-        if not is_paused and time_since_power_on >= 300.0 and p_meas > 0.5:
+        if time_since_power_on >= 300.0 and p_meas > 0.5:
             for ch, temp in uut_temps_c.items():
                 if temp is None or self.no_temp_rise_warned.get(ch, False):
                     continue

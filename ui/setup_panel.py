@@ -6,17 +6,17 @@ from drivers.datalogger_lan import YokogawaDataloggerLAN
 from drivers.power_meter import YokogawaPowerMeter
 from drivers.psu_driver import KeysightPSU
 from ui.channel_dialog import ChannelConfigDialog
-from ui.widgets import SafeCombobox
+from ui.widgets import SafeCombobox, ToolTip
 
 
 class SetupPanel(ttk.Frame):
     """
     Left Setup & Control Panel (v3.29):
     - Metadata (Sample ID, Tester, Notes)
-    - 1. Equipment Setup (with Connect & Verify button inside Equipment area)
+    - 1. Equipment Setup (with Connect button inside Equipment area)
     - 2. Power Mode & Step Sequence (CP/CV + optional Multi-Step)
     - 3. Safety & Limits (ONLY adjustable limits; Burn & TC Detached hidden/mandatory)
-    - 3 Main Control Buttons: START TEST, PAUSE / RESUME, EMERGENCY STOP
+    - 2 Main Control Buttons: START TEST, EMERGENCY STOP
     """
 
     def __init__(
@@ -25,7 +25,6 @@ class SetupPanel(ttk.Frame):
         settings: Dict[str, Any],
         on_connect: Callable[[], None],
         on_start: Callable[[], None],
-        on_pause_resume: Callable[[], None],
         on_emergency_stop: Callable[[], None],
         on_settings_changed: Callable[[], None],
     ):
@@ -33,7 +32,6 @@ class SetupPanel(ttk.Frame):
         self.settings = settings
         self.on_connect = on_connect
         self.on_start = on_start
-        self.on_pause_resume = on_pause_resume
         self.on_emergency_stop = on_emergency_stop
         self.on_settings_changed = on_settings_changed
 
@@ -43,6 +41,7 @@ class SetupPanel(ttk.Frame):
         self._update_chamber_state()
         self._update_pm_state()
         self._update_power_mode_ui()
+        self._sync_psu_output_state()
 
     def _init_vars(self) -> None:
         meta = self.settings["metadata"]
@@ -179,13 +178,20 @@ class SetupPanel(ttk.Frame):
         r_psu = ttk.Frame(eq_lf)
         r_psu.pack(fill="x", pady=2)
         ttk.Label(r_psu, text="PSU:").pack(side="left")
-        self._register(
+        self.cb_psu_model = self._register(
             SafeCombobox(r_psu, textvariable=self.psu_model_var, values=KeysightPSU.SUPPORTED_MODELS, width=16)
-        ).pack(side="left", padx=3)
+        )
+        self.cb_psu_model.pack(side="left", padx=3)
+        self.cb_psu_model.bind("<<ComboboxSelected>>", lambda _e: self._sync_psu_output_state())
         self._register(ttk.Entry(r_psu, textvariable=self.psu_gpib_var, width=14)).pack(side="left", padx=3)
-        self._register(
+        self.cb_psu_ch = self._register(
             SafeCombobox(r_psu, textvariable=self.psu_ch_var, values=("OUT1", "OUT2"), width=6)
-        ).pack(side="left", padx=2)
+        )
+        self.cb_psu_ch.pack(side="left", padx=2)
+        ToolTip(
+            self.cb_psu_ch,
+            "Select PSU output channel (OUT2 is locked to OUT1 on single-output PSUs like E3633A).",
+        )
 
         # Datalogger row
         r_dl = ttk.Frame(eq_lf)
@@ -201,13 +207,11 @@ class SetupPanel(ttk.Frame):
         # Auto-Sense & Configure Channels
         r_tc = ttk.Frame(eq_lf)
         r_tc.pack(fill="x", pady=2)
-        self._register(
-            ttk.Checkbutton(r_tc, text="Auto-Sense TC", variable=self.dl_autosense_var)
-        ).pack(side="left")
         self.btn_cfg_ch = self._register(
             ttk.Button(r_tc, text="Configure Channels...", command=self._open_channel_dialog)
         )
         self.btn_cfg_ch.pack(side="right")
+        ToolTip(self.btn_cfg_ch, "Assign and label UUT thermocouple channels (CH01 locked as Ambient).")
 
         ttk.Label(
             eq_lf,
@@ -231,11 +235,11 @@ class SetupPanel(ttk.Frame):
         self.ent_pm_gpib = self._register(ttk.Entry(r_pm, textvariable=self.pm_gpib_var, width=14))
         self.ent_pm_gpib.pack(side="left", padx=2)
 
-        # Connect & Verify button INSIDE Equipment Setup area
+        # Connect button INSIDE Equipment Setup area
         self.btn_connect = self._register(
             tk.Button(
                 eq_lf,
-                text="⚡ Connect & Verify (Auto-Sense)",
+                text="Connect",
                 bg="#2B6CB0",
                 fg="white",
                 activebackground="#1E4E8C",
@@ -248,6 +252,7 @@ class SetupPanel(ttk.Frame):
             )
         )
         self.btn_connect.pack(fill="x", pady=(6, 2))
+        ToolTip(self.btn_connect, "Connect enabled instruments and auto-sense active thermocouple channels.")
 
         status_strip = tk.Frame(eq_lf)
         status_strip.pack(fill="x", pady=(2, 0))
@@ -268,7 +273,7 @@ class SetupPanel(ttk.Frame):
 
         r_mode = ttk.Frame(pm_lf)
         r_mode.pack(fill="x", pady=2)
-        self._register(
+        rb_cp = self._register(
             ttk.Radiobutton(
                 r_mode,
                 text="Constant Power (CP)",
@@ -276,8 +281,14 @@ class SetupPanel(ttk.Frame):
                 value="CP",
                 command=self._update_power_mode_ui,
             )
-        ).pack(side="left", padx=(0, 12))
-        self._register(
+        )
+        rb_cp.pack(side="left", padx=(0, 12))
+        ToolTip(
+            rb_cp,
+            "Maintains a fixed target power (W) by dynamically adjusting PSU voltage "
+            "as UUT resistance changes with temperature.",
+        )
+        rb_cv = self._register(
             ttk.Radiobutton(
                 r_mode,
                 text="Constant Voltage (CV)",
@@ -285,7 +296,12 @@ class SetupPanel(ttk.Frame):
                 value="CV",
                 command=self._update_power_mode_ui,
             )
-        ).pack(side="left")
+        )
+        rb_cv.pack(side="left")
+        ToolTip(
+            rb_cv,
+            "Maintains a fixed target voltage (V) on the UUT while monitoring current, power, and temperature rise.",
+        )
 
         r_tgt = ttk.Frame(pm_lf)
         r_tgt.pack(fill="x", pady=2)
@@ -295,11 +311,17 @@ class SetupPanel(ttk.Frame):
 
         r_ms = ttk.Frame(pm_lf)
         r_ms.pack(fill="x", pady=2)
-        self._register(
+        chk_multi = self._register(
             ttk.Checkbutton(
                 r_ms, text="Multi-Step:", variable=self.multi_step_var, command=self._update_power_mode_ui
             )
-        ).pack(side="left")
+        )
+        chk_multi.pack(side="left")
+        ToolTip(
+            chk_multi,
+            "Runs multiple sequential power or voltage stages automatically, "
+            "advancing after thermal stability or timeout.",
+        )
         self.ent_steps = self._register(ttk.Entry(r_ms, textvariable=self.steps_str_var))
         self.ent_steps.pack(side="left", fill="x", expand=True, padx=(4, 0))
 
@@ -309,21 +331,65 @@ class SetupPanel(ttk.Frame):
 
         r_sf1 = ttk.Frame(sf_lf)
         r_sf1.pack(fill="x", pady=2)
-        ttk.Label(r_sf1, text="OVP (V):").pack(side="left")
-        self._register(ttk.Entry(r_sf1, textvariable=self.ovp_var, width=7)).pack(side="left", padx=(3, 8))
-        ttk.Label(r_sf1, text="OCP (A):").pack(side="left")
-        self._register(ttk.Entry(r_sf1, textvariable=self.ocp_var, width=7)).pack(side="left", padx=(3, 8))
-        ttk.Label(r_sf1, text="Max Temp (°C):").pack(side="left")
-        self._register(ttk.Entry(r_sf1, textvariable=self.max_temp_var, width=7)).pack(side="left", padx=3)
+        ovp_label = ttk.Label(r_sf1, text="OVP (V):")
+        ovp_label.pack(side="left")
+        ovp_entry = self._register(ttk.Entry(r_sf1, textvariable=self.ovp_var, width=7))
+        ovp_entry.pack(side="left", padx=(3, 8))
+        ovp_text = (
+            "Over-Voltage Protection (V): PSU hardware voltage limit to prevent "
+            "excessive voltage across the UUT."
+        )
+        ToolTip(ovp_label, ovp_text)
+        ToolTip(ovp_entry, ovp_text)
+
+        ocp_label = ttk.Label(r_sf1, text="OCP (A):")
+        ocp_label.pack(side="left")
+        ocp_entry = self._register(ttk.Entry(r_sf1, textvariable=self.ocp_var, width=7))
+        ocp_entry.pack(side="left", padx=(3, 8))
+        ocp_text = (
+            "Over-Current Protection (A): PSU hardware current limit to protect "
+            "the UUT and setup from over-current or short circuits."
+        )
+        ToolTip(ocp_label, ocp_text)
+        ToolTip(ocp_entry, ocp_text)
+
+        max_temp_label = ttk.Label(r_sf1, text="Max Temp (°C):")
+        max_temp_label.pack(side="left")
+        max_temp_entry = self._register(ttk.Entry(r_sf1, textvariable=self.max_temp_var, width=7))
+        max_temp_entry.pack(side="left", padx=3)
+        max_temp_text = (
+            "Maximum allowed UUT temperature (°C). Exceeding this limit triggers "
+            "an immediate mandatory AUTO-ABORT (PSU OFF)."
+        )
+        ToolTip(max_temp_label, max_temp_text)
+        ToolTip(max_temp_entry, max_temp_text)
 
         r_sf2 = ttk.Frame(sf_lf)
         r_sf2.pack(fill="x", pady=2)
-        ttk.Label(r_sf2, text="Sense Pulse:").pack(side="left")
-        self._register(ttk.Entry(r_sf2, textvariable=self.sense_v_var, width=5)).pack(side="left", padx=(3, 1))
+        sense_label = ttk.Label(r_sf2, text="Sense Pulse:")
+        sense_label.pack(side="left")
+        sense_v_entry = self._register(ttk.Entry(r_sf2, textvariable=self.sense_v_var, width=5))
+        sense_v_entry.pack(side="left", padx=(3, 1))
+        sense_s_entry = self._register(ttk.Entry(r_sf2, textvariable=self.sense_s_var, width=5))
+        sense_text = (
+            "Initial low-voltage pulse (1.0 V for 3.0 s) applied before main power "
+            "to safely measure initial UUT resistance (R_initial)."
+        )
+        ToolTip(sense_label, sense_text)
+        ToolTip(sense_v_entry, sense_text)
+        ToolTip(sense_s_entry, sense_text)
         ttk.Label(r_sf2, text="V /").pack(side="left")
-        self._register(ttk.Entry(r_sf2, textvariable=self.sense_s_var, width=5)).pack(side="left", padx=(2, 1))
-        ttk.Label(r_sf2, text="s   Grace:").pack(side="left")
-        self._register(ttk.Entry(r_sf2, textvariable=self.grace_s_var, width=5)).pack(side="left", padx=(3, 1))
+        sense_s_entry.pack(side="left", padx=(2, 1))
+        grace_label = ttk.Label(r_sf2, text="s   Grace:")
+        grace_label.pack(side="left")
+        grace_entry = self._register(ttk.Entry(r_sf2, textvariable=self.grace_s_var, width=5))
+        grace_entry.pack(side="left", padx=(3, 1))
+        grace_text = (
+            "Startup grace period (s) after main power turns ON before transient "
+            "burn/fault checks engage, preventing false trips during initial ramp."
+        )
+        ToolTip(grace_label, grace_text)
+        ToolTip(grace_entry, grace_text)
         ttk.Label(r_sf2, text="s").pack(side="left")
 
         # ---- MAIN 3 CONTROL BUTTONS (Pinned at bottom of Left Panel) ----
@@ -344,22 +410,7 @@ class SetupPanel(ttk.Frame):
             command=self.on_start,
         )
         self.btn_start.pack(fill="x", pady=(0, 5))
-
-        self.btn_pause = tk.Button(
-            ctrl_bar,
-            text="⏸ PAUSE",
-            bg="#D97706",
-            fg="white",
-            activebackground="#B45309",
-            activeforeground="white",
-            font=("Segoe UI", 10, "bold"),
-            relief="flat",
-            pady=8,
-            cursor="hand2",
-            state="disabled",
-            command=self.on_pause_resume,
-        )
-        self.btn_pause.pack(fill="x", pady=(0, 5))
+        ToolTip(self.btn_start, "Start the automated surface temperature test sequence.")
 
         self.btn_estop = tk.Button(
             ctrl_bar,
@@ -376,6 +427,7 @@ class SetupPanel(ttk.Frame):
             command=self.on_emergency_stop,
         )
         self.btn_estop.pack(fill="x")
+        ToolTip(self.btn_estop, "Immediately cut PSU output (OUTP OFF) and stop the test.")
 
     def _format_channel_summary(self) -> str:
         dl = self.settings["datalogger"]
@@ -400,6 +452,8 @@ class SetupPanel(ttk.Frame):
     def _on_channels_saved(self, amb: str, uuts: Dict[str, str]) -> None:
         self.settings["datalogger"]["ambient_channel"] = amb
         self.settings["datalogger"]["uut_channels"] = uuts
+        self.dl_autosense_var.set(False)
+        self.settings["datalogger"]["auto_sense_channels"] = False
         self.refresh_channel_summary()
         self.on_settings_changed()
 
@@ -434,6 +488,15 @@ class SetupPanel(ttk.Frame):
                 if not lbl.winfo_ismapped():
                     lbl.pack(side="left", padx=(0, 8))
 
+    def _sync_psu_output_state(self, running: bool = False) -> None:
+        if not hasattr(self, "cb_psu_ch"):
+            return
+        if KeysightPSU.is_dual_output_model(self.psu_model_var.get()):
+            self.cb_psu_ch.configure(state="disabled" if running else "readonly")
+        else:
+            self.psu_ch_var.set("OUT1")
+            self.cb_psu_ch.configure(state="disabled")
+
     def _update_chamber_state(self) -> None:
         st = "normal" if self.use_chamber_var.get() else "disabled"
         cb_st = "readonly" if self.use_chamber_var.get() else "disabled"
@@ -466,12 +529,6 @@ class SetupPanel(ttk.Frame):
         self.ent_steps.configure(state="normal" if self.multi_step_var.get() else "disabled")
         self.on_settings_changed()
 
-    def set_paused_state(self, paused: bool) -> None:
-        if paused:
-            self.btn_pause.configure(text="▶ RESUME", bg="#0284C7", activebackground="#0369A1")
-        else:
-            self.btn_pause.configure(text="⏸ PAUSE", bg="#D97706", activebackground="#B45309")
-
     def set_running_state(self, running: bool) -> None:
         state_val = "disabled" if running else "normal"
         for w in self._lockable_widgets:
@@ -483,10 +540,8 @@ class SetupPanel(ttk.Frame):
             self._update_chamber_state()
             self._update_pm_state()
             self._update_power_mode_ui()
-            self.set_paused_state(False)
-
+            self._sync_psu_output_state(running=False)
         self.btn_start.configure(state="disabled" if running else "normal")
-        self.btn_pause.configure(state="normal" if running else "disabled")
         self.btn_estop.configure(state="normal" if running else "disabled")
 
     def apply_to_settings(self) -> Dict[str, Any]:
@@ -504,7 +559,9 @@ class SetupPanel(ttk.Frame):
 
         s["psu"]["model"] = self.psu_model_var.get().strip()
         s["psu"]["gpib_address"] = self.psu_gpib_var.get().strip()
-        s["psu"]["channel"] = self.psu_ch_var.get().strip()
+        s["psu"]["channel"] = (
+            self.psu_ch_var.get().strip() if KeysightPSU.is_dual_output_model(s["psu"]["model"]) else "OUT1"
+        )
         s["psu"]["ovp_v"] = float(self.ovp_var.get())
         s["psu"]["ocp_a"] = float(self.ocp_var.get())
 

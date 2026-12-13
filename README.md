@@ -14,7 +14,7 @@ A Windows laboratory surface-temperature test automation system for PCs that ope
   - 10-second sampling (`3x retry`), stability requirement of `<= ±1.0 °C/hour` for a full hour, maximum timeout of 3 hours per phase, and record `R_final` and `Delta R%` before `OUTP OFF`.
 - **Mandatory Safety (Active 100% in the Background):**
   - **Component Burn** and **TC Open/Burn:** Automatic abort (`OUTP OFF`), audio/visual alarms, and evidence report saving.
-  - **TC Detached:** Automatic pause (PSU remains ON), plus audio alarms and a popup prompting the tester to reconnect the TC and press `RESUME`.
+  - **TC Detached:** Mandatory automatic abort (`OUTP OFF`), audio/visual alarms, and evidence report saving.
   - **System Failsafe:** Prevent window closure (`X`) while a test is active, `atexit` `OUTP OFF`, and Windows keep-awake using `SetThreadExecutionState`.
 - **Reports Without Excel:**
   - File names: `YYYYMMDD_HHMMSS_<SampleID>.csv / .png / .txt`, including `Sample ID`, `Tester`, and `Notes` metadata, with no Pass/Fail labels.

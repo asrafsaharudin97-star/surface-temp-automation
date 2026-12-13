@@ -182,14 +182,15 @@ class ReportExporter:
         handles, _ = ax.get_legend_handles_labels()
         if handles:
             ax.legend(
-                loc="lower center",
-                bbox_to_anchor=(0.5, 1.02),
-                ncol=min(4, len(handles)),
+                loc="upper center",
+                bbox_to_anchor=(0.5, -0.18),
+                ncol=4,
                 fontsize=8.5,
                 frameon=True,
                 framealpha=0.9,
             )
         fig.tight_layout()
+        fig.subplots_adjust(bottom=0.24)
         fig.savefig(self.png_path, bbox_inches="tight")
         plt.close(fig)
         return self.png_path

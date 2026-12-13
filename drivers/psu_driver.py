@@ -13,6 +13,10 @@ class KeysightPSU:
 
     SUPPORTED_MODELS = ("Keysight E3633A", "Keysight E3648A")
 
+    @staticmethod
+    def is_dual_output_model(model: str) -> bool:
+        return "E3648" in (model or "").upper()
+
     def __init__(
         self,
         model: str = "Keysight E3633A",
@@ -24,7 +28,7 @@ class KeysightPSU:
     ):
         self.model = model
         self.gpib_address = gpib_address
-        self.channel = channel.upper()
+        self.channel = channel.upper() if self.is_dual_output_model(model) else "OUT1"
         self.simulation = simulation
         self.simulator = simulator or LabSimulator()
         self.retry_count = max(1, int(retry_count))
@@ -48,6 +52,11 @@ class KeysightPSU:
         self._inst = self._rm.open_resource(self.gpib_address)
         self._inst.timeout = 5000
         idn = self._query_with_retry("*IDN?")
+        if "E3633" in idn.upper():
+            self.model = "Keysight E3633A"
+            self.channel = "OUT1"
+        elif not self.is_dual_output_model(self.model):
+            self.channel = "OUT1"
         self._select_channel_if_needed()
         self.connected = True
         return idn
@@ -63,7 +72,7 @@ class KeysightPSU:
         self.connected = False
 
     def _select_channel_if_needed(self) -> None:
-        if "E3648A" in self.model.upper() and not self.simulation and self._inst is not None:
+        if self.is_dual_output_model(self.model) and not self.simulation and self._inst is not None:
             self._write_with_retry(f"INST:SEL {self.channel}")
 
     def _query_with_retry(self, cmd: str) -> str:

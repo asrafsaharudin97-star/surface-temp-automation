@@ -24,7 +24,7 @@ class SampleRecord:
 
 @dataclass
 class SafetyEvent:
-    severity: str       # "ABORT", "PAUSE", "WARNING"
+    severity: str       # "ABORT", "WARNING"
     code: str           # "COMPONENT_BURN", "TC_OPEN", "TC_DETACHED", "NO_TEMP_RISE", "PSU_COMPLIANCE"
     message: str
     channel: str = ""

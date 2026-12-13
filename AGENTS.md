@@ -11,7 +11,7 @@ Follow these rules strictly in every session on `surface-temp-automation`:
    - Never break existing mandatory safety interlocks:
      - `Component Burn`
      - `TC Open`
-     - `TC Detached` auto-pause
+     - `TC Detached` auto-abort
      - `EMERGENCY STOP (TESTER)`
    - Preserve default datalogger port `34318`, Excel-free reporting (no Pass/Fail labels), and rolling GUI caps.
 

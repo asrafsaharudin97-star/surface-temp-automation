@@ -21,11 +21,6 @@ def play_alarm(kind: str = "abort") -> None:
                 for _ in range(4):
                     winsound.Beep(1400, 260)
                     winsound.Beep(950, 180)
-            elif kind == "pause":
-                # Distinct warning chime for TC Detached Auto-PAUSE
-                for _ in range(3):
-                    winsound.Beep(1000, 220)
-                    winsound.Beep(1250, 220)
             else:
                 winsound.Beep(880, 180)
         except Exception:

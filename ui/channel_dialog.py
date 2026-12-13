@@ -1,6 +1,7 @@
 import tkinter as tk
 from tkinter import ttk, messagebox
 from typing import Callable, Dict, List, Tuple
+from ui.widgets import ToolTip
 
 
 class ChannelConfigDialog(tk.Toplevel):
@@ -72,8 +73,12 @@ class ChannelConfigDialog(tk.Toplevel):
 
         btn_bar = ttk.Frame(self, padding=10)
         btn_bar.pack(fill="x")
-        ttk.Button(btn_bar, text="Cancel", command=self.destroy).pack(side="right", padx=4)
-        ttk.Button(btn_bar, text="Save Channels", command=self._save).pack(side="right", padx=4)
+        btn_cancel = ttk.Button(btn_bar, text="Cancel", command=self.destroy)
+        btn_cancel.pack(side="right", padx=4)
+        ToolTip(btn_cancel, "Close without saving channel changes.")
+        btn_save = ttk.Button(btn_bar, text="Save Channels", command=self._save)
+        btn_save.pack(side="right", padx=4)
+        ToolTip(btn_save, "Validate and save active UUT channel labels.")
 
     def _save(self) -> None:
         amb = "CH01"

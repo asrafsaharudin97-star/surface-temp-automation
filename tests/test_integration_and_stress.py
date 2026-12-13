@@ -48,6 +48,21 @@ class TestSurfaceTempAutomationV329(unittest.TestCase):
         self.assertEqual(s["datalogger"]["ambient_channel"], "CH01")
         self.assertEqual(list(s["datalogger"]["uut_channels"].keys()), ["CH02", "CH03", "CH04"])
 
+    def test_manual_channels_are_retained_on_connect(self):
+        s = make_settings()
+        s["datalogger"]["auto_sense_channels"] = False
+        s["datalogger"]["ambient_channel"] = "CH01"
+        s["datalogger"]["uut_channels"] = {"CH03": "Custom C", "CH04": "Custom D"}
+        sim = LabSimulator(noise_enabled=False)
+        sim.active_channels = ["CH01", "CH02", "CH03", "CH04"]
+        engine = SurfaceTempTestEngine(s, self.report_dir, simulator=sim, fast_mode=True)
+
+        info = engine.connect_and_verify()
+
+        self.assertTrue(info["manual_channels"])
+        self.assertEqual(s["datalogger"]["ambient_channel"], "CH01")
+        self.assertEqual(s["datalogger"]["uut_channels"], {"CH03": "Custom C", "CH04": "Custom D"})
+
     def test_02_normal_cp_sequence_and_excel_free_reports(self):
         s = make_settings()
         sim = LabSimulator(r_initial_ohm=10.0, ambient_c=25.0, noise_enabled=False)
@@ -147,26 +162,19 @@ class TestSurfaceTempAutomationV329(unittest.TestCase):
         self.assertEqual(summary.termination_status, "ABORTED - TC_OPEN")
         self.assertFalse(engine.psu.is_output_on)
 
-    def test_07_mandatory_tc_detached_auto_pause_psu_stays_on_and_resume(self):
+    def test_07_mandatory_tc_detached_auto_abort_outp_off(self):
         s = make_settings(
             chamber={"use_chamber": False},
             test_params={"stability_hold_min": 3, "max_timeout_min": 60},
         )
         sim = LabSimulator(r_initial_ohm=10.0, noise_enabled=False)
         alerts = []
-        psu_on_during_pause = {"checked": False, "was_on": False}
 
         def on_event(evt, payload):
             if evt == "sample":
                 el = payload["record"].elapsed_s
-                if 200.0 <= el < 220.0 and not alerts:
+                if 200.0 <= el < 220.0:
                     sim.fault_mode = "tc_detached"
-                elif alerts and engine.is_paused:
-                    psu_on_during_pause["checked"] = True
-                    psu_on_during_pause["was_on"] = engine.psu.is_output_on
-                    # Simulate Tester reattaching TC & clicking RESUME
-                    sim.fault_mode = None
-                    engine.resume()
             elif evt == "alert" and payload["code"] == "TC_DETACHED":
                 alerts.append(payload)
 
@@ -174,11 +182,12 @@ class TestSurfaceTempAutomationV329(unittest.TestCase):
         summary = engine.run_blocking()
 
         self.assertTrue(len(alerts) >= 1)
-        self.assertEqual(alerts[0]["severity"], "PAUSE")
-        self.assertTrue(psu_on_during_pause["checked"])
-        self.assertTrue(psu_on_during_pause["was_on"])
-        self.assertTrue(summary.termination_status.startswith("COMPLETED"))
+        self.assertEqual(alerts[0]["severity"], "ABORT")
+        self.assertEqual(summary.termination_status, "ABORTED - TC_DETACHED")
         self.assertFalse(engine.psu.is_output_on)
+        self.assertTrue(Path(summary.csv_path).exists())
+        self.assertTrue(Path(summary.png_path).exists())
+        self.assertTrue(Path(summary.txt_path).exists())
 
     def test_08_emergency_stop_tester(self):
         s = make_settings(chamber={"use_chamber": False})

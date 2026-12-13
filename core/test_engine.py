@@ -59,8 +59,6 @@ class SurfaceTempTestEngine:
         # Control flags
         self._running = False
         self._emergency_stop_event = threading.Event()
-        self._pause_event = threading.Event()
-        self._pause_reason = ""
 
         # Runtime state
         self.termination_status = "IDLE"
@@ -71,10 +69,6 @@ class SurfaceTempTestEngine:
     @property
     def is_running(self) -> bool:
         return self._running
-
-    @property
-    def is_paused(self) -> bool:
-        return self._pause_event.is_set()
 
     @property
     def _effective_sim_speed(self) -> float:
@@ -177,19 +171,50 @@ class SurfaceTempTestEngine:
                 errors[key] = err_msg
                 device_status[key] = {"ok": False, "label": label, "error": err_msg}
 
-        # Auto-Sense Channel (v3.25+)
-        if device_status.get("datalogger", {}).get("ok") and self.settings["datalogger"].get("auto_sense_channels", True):
-            try:
-                max_ch = int(self.settings["datalogger"].get("scan_max_channels", 20))
-                amb_ch, uut_map = self.datalogger.auto_sense_channels(max_channels=max_ch)
-                if amb_ch and uut_map:
-                    self.settings["datalogger"]["ambient_channel"] = amb_ch
-                    self.settings["datalogger"]["uut_channels"] = uut_map
-                    info["auto_sense"] = {"ambient": amb_ch, "uuts": uut_map}
-            except Exception as exc:
-                err_msg = f"Auto-Sense failed: {exc}"
-                errors["datalogger"] = err_msg
-                device_status["datalogger"] = {"ok": False, "label": "Datalogger", "error": err_msg}
+        dl_cfg = self.settings["datalogger"]
+        if device_status.get("datalogger", {}).get("ok"):
+            max_ch = int(dl_cfg.get("scan_max_channels", 20))
+            auto_sense = bool(dl_cfg.get("auto_sense_channels", True))
+
+            if auto_sense:
+                try:
+                    sensed_ambient, sensed_uut_map = self.datalogger.auto_sense_channels(max_channels=max_ch)
+                    custom_uut_labels = dict(dl_cfg.get("uut_channels", {}))
+                    uut_map = {}
+                    if (
+                        sensed_ambient
+                        and sensed_ambient.upper() != "CH01"
+                        and 2 <= int(sensed_ambient.upper().replace("CH", ""))
+                        <= max_ch
+                    ):
+                        sensed_uut_map = {sensed_ambient: "UUT 1", **sensed_uut_map}
+                    for ch in [f"CH{i:02d}" for i in range(2, max_ch + 1)]:
+                        if ch in sensed_uut_map:
+                            uut_map[ch] = custom_uut_labels.get(ch, sensed_uut_map[ch])
+
+                    dl_cfg["ambient_channel"] = "CH01"
+                    dl_cfg["uut_channels"] = uut_map
+                    info["auto_sense"] = {"ambient": "CH01", "uuts": uut_map}
+                except Exception as exc:
+                    err_msg = f"Auto-Sense failed: {exc}"
+                    errors["datalogger"] = err_msg
+                    device_status["datalogger"] = {"ok": False, "label": "Datalogger", "error": err_msg}
+            else:
+                dl_cfg["ambient_channel"] = "CH01"
+                dl_cfg["uut_channels"] = {
+                    ch: label
+                    for ch, label in dl_cfg.get("uut_channels", {}).items()
+                    if ch.upper() != "CH01"
+                }
+                configured_channels = ["CH01"] + list(dl_cfg["uut_channels"].keys())
+                readings = self.datalogger.read_channels(configured_channels)
+                warnings = []
+                for ch in configured_channels:
+                    temp = readings.get(ch)
+                    if temp is None or temp < -50.0 or temp > 1200.0:
+                        warnings.append(f"{ch} open/disconnected or invalid thermocouple reading")
+                info["manual_channels"] = True
+                info["warnings"] = warnings
 
         info["device_status"] = device_status
         info["errors"] = errors
@@ -203,8 +228,6 @@ class SurfaceTempTestEngine:
         if self._running:
             return
         self._emergency_stop_event.clear()
-        self._pause_event.clear()
-        self._pause_reason = ""
         self._running = True
         self._thread = threading.Thread(target=self._run_sequence, daemon=True)
         self._thread.start()
@@ -212,39 +235,13 @@ class SurfaceTempTestEngine:
     def run_blocking(self) -> TestSummary:
         """Synchronous execution helper for automated integration/stress tests."""
         self._emergency_stop_event.clear()
-        self._pause_event.clear()
-        self._pause_reason = ""
         self._running = True
         self._run_sequence()
         return self.last_summary
 
-    def toggle_pause(self) -> bool:
-        if not self._running:
-            return False
-        if self._pause_event.is_set():
-            self._pause_event.clear()
-            self._pause_reason = ""
-            self._log("CONTROL", "Test resumed by tester (RESUME).")
-            self._set_status("TESTING (RESUMED)", "green")
-            return False
-        else:
-            self._pause_event.set()
-            self._pause_reason = "MANUAL"
-            self._log("CONTROL", "Test PAUSED by tester (PSU remains ON).", "WARNING")
-            self._set_status("PAUSED (TESTER)", "orange")
-            return True
-
-    def resume(self) -> None:
-        if self._running and self._pause_event.is_set():
-            self._pause_event.clear()
-            self._pause_reason = ""
-            self._log("CONTROL", "Test resumed (RESUME).")
-            self._set_status("TESTING (RESUMED)", "green")
-
     def emergency_stop(self) -> None:
         """Immediate Emergency Stop (v3.28/v3.29): bypasses loop & sends OUTP OFF."""
         self._emergency_stop_event.set()
-        self._pause_event.clear()
         if self.psu is not None:
             self.psu.output_off()
         self._log("EMERGENCY", "EMERGENCY STOP (TESTER) activated — OUTP OFF sent immediately!", "ERROR")
@@ -554,24 +551,10 @@ class SurfaceTempTestEngine:
                     }
                     stable_since: Optional[float] = None
                     compliance_logged_this_step = False
-                    was_paused_prev = False
-                    paused_accum_s = 0.0
-                    pause_started_at: Optional[float] = None
 
                     while not self._emergency_stop_event.is_set():
                         elapsed = get_elapsed()
                         step_elapsed = elapsed - step_start_elapsed
-                        currently_paused = self._pause_event.is_set()
-
-                        if currently_paused and pause_started_at is None:
-                            pause_started_at = elapsed
-                        if was_paused_prev and not currently_paused:
-                            safety.clear_history_after_resume()
-                            stable_since = None  # Reset stability hold after reattaching TC
-                        if not currently_paused and pause_started_at is not None:
-                            paused_accum_s += elapsed - pause_started_at
-                            pause_started_at = None
-                        was_paused_prev = currently_paused
 
                         ch_t = self.chamber.read_temperature() if use_chamber else None
                         temps = self.datalogger.read_channels(all_channels)
@@ -580,7 +563,7 @@ class SurfaceTempTestEngine:
                         v_m, i_m, p_m = self._read_vip()
                         r_live = round(v_m / i_m, 4) if i_m > 1e-4 else None
 
-                        # Mandatory Safety Check (100% ON even when paused)
+                        # Mandatory Safety Check
                         events = safety.evaluate(
                             elapsed_s=elapsed,
                             ambient_temp_c=amb_t,
@@ -589,7 +572,6 @@ class SurfaceTempTestEngine:
                             i_meas=i_m,
                             p_meas=p_m,
                             psu_on=True,
-                            is_paused=currently_paused,
                         )
 
                         aborted = False
@@ -598,17 +580,6 @@ class SurfaceTempTestEngine:
                                 self._handle_abort(evt, safety_events_log)
                                 aborted = True
                                 break
-                            elif evt.severity == "PAUSE" and not currently_paused:
-                                self._pause_event.set()
-                                self._pause_reason = evt.code
-                                currently_paused = True
-                                if pause_started_at is None:
-                                    pause_started_at = elapsed
-                                safety_events_log.append(f"[{evt.code}] {evt.message}")
-                                self._log("SAFETY", evt.message, "WARNING")
-                                self._set_status("PAUSED - TC DETACHED (PSU ON)", "orange")
-                                play_alarm("pause")
-                                self._emit("alert", {"severity": "PAUSE", "code": evt.code, "message": evt.message})
                             elif evt.severity == "WARNING":
                                 safety_events_log.append(f"[{evt.code}] {evt.message}")
                                 self._log("WARNING", evt.message, "WARNING")
@@ -631,7 +602,7 @@ class SurfaceTempTestEngine:
                                 self._log("COMPLIANCE", warn_msg, "WARNING")
                                 compliance_logged_this_step = True
 
-                        # Update temperature history & stability rate (only when not paused)
+                        # Update temperature history & stability rate
                         max_abs_rate: Optional[float] = None
                         all_channels_stable = True
 
@@ -653,7 +624,7 @@ class SurfaceTempTestEngine:
 
                         rec = self._build_and_record_sample(
                             elapsed=elapsed,
-                            phase=f"PAUSED ({self._pause_reason})" if currently_paused else f"STEP_{step_idx}_{power_mode}_{target_val}{unit}",
+                            phase=f"STEP_{step_idx}_{power_mode}_{target_val}{unit}",
                             step_idx=step_idx,
                             step_total=len(target_steps),
                             ch_temp=ch_t,
@@ -678,37 +649,35 @@ class SurfaceTempTestEngine:
                         if r_live is not None:
                             r_final_ohm = r_live
 
-                        if not currently_paused:
-                            # Stability criterion: <= ±1.0 C/hr held continuously for 1 full hour
-                            if all_channels_stable and max_abs_rate is not None:
-                                if stable_since is None:
-                                    stable_since = elapsed
-                                    self._log(
-                                        "STABILITY",
-                                        f"All UUT temperature rates are <= ±{stab_rate_limit:.1f} °C/hour. "
-                                        f"Starting the {stab_hold_s/60.0:.0f}-minute stability count.",
-                                    )
-                                elif (elapsed - stable_since) >= stab_hold_s:
-                                    self._log(
-                                        "STABILITY",
-                                        f"Step {step_idx}/{len(target_steps)} is fully STABLE "
-                                        f"(maintained <= ±{stab_rate_limit:.1f} °C/hour for {stab_hold_s/60.0:.0f} minutes).",
-                                    )
-                                    break
-                            else:
-                                stable_since = None
-
-                            # Max Timeout check (3 hours per phase)
-                            active_step_s = step_elapsed - paused_accum_s
-                            if active_step_s >= max_timeout_s:
+                        # Stability criterion: <= ±1.0 C/hr held continuously for 1 full hour
+                        if all_channels_stable and max_abs_rate is not None:
+                            if stable_since is None:
+                                stable_since = elapsed
                                 self._log(
-                                    "TIMEOUT",
-                                    f"Maximum timeout ({max_timeout_s/60.0:.0f} minutes) reached for Step {step_idx}.",
-                                    "WARNING",
+                                    "STABILITY",
+                                    f"All UUT temperature rates are <= ±{stab_rate_limit:.1f} °C/hour. "
+                                    f"Starting the {stab_hold_s/60.0:.0f}-minute stability count.",
                                 )
-                                if step_idx == len(target_steps):
-                                    self.termination_status = "COMPLETED (MAX TIMEOUT)"
+                            elif (elapsed - stable_since) >= stab_hold_s:
+                                self._log(
+                                    "STABILITY",
+                                    f"Step {step_idx}/{len(target_steps)} is fully STABLE "
+                                    f"(maintained <= ±{stab_rate_limit:.1f} °C/hour for {stab_hold_s/60.0:.0f} minutes).",
+                                )
                                 break
+                        else:
+                            stable_since = None
+
+                        # Max Timeout check (3 hours per phase)
+                        if step_elapsed >= max_timeout_s:
+                            self._log(
+                                "TIMEOUT",
+                                f"Maximum timeout ({max_timeout_s/60.0:.0f} minutes) reached for Step {step_idx}.",
+                                "WARNING",
+                            )
+                            if step_idx == len(target_steps):
+                                self.termination_status = "COMPLETED (MAX TIMEOUT)"
+                            break
 
                         if not self._sleep_interruptible(sampling_s):
                             break

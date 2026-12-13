@@ -7,6 +7,7 @@ from matplotlib.figure import Figure
 
 from core.models import SampleRecord
 from reporting.exporter import format_hms
+from ui.widgets import ToolTip
 
 
 class MonitoringPanel(ttk.Frame):
@@ -54,7 +55,7 @@ class MonitoringPanel(ttk.Frame):
             pady=6,
         ).pack(side="left")
 
-        tk.Button(
+        btn_open = tk.Button(
             hdr,
             text="Open Report Folder",
             bg="#4A607A",
@@ -67,7 +68,9 @@ class MonitoringPanel(ttk.Frame):
             pady=3,
             cursor="hand2",
             command=self.on_open_folder,
-        ).pack(side="right", padx=8, pady=3)
+        )
+        btn_open.pack(side="right", padx=8, pady=3)
+        ToolTip(btn_open, "Open the folder containing saved CSV, PNG, and TXT reports.")
 
         # KPI Cards
         kpi_wrap = ttk.Frame(self, padding=(6, 6, 6, 2))
@@ -153,7 +156,7 @@ class MonitoringPanel(ttk.Frame):
             pady=3,
         ).pack(side="left")
 
-        tk.Button(
+        btn_clear = tk.Button(
             log_hdr,
             text="Clear",
             bg="#334155",
@@ -163,7 +166,9 @@ class MonitoringPanel(ttk.Frame):
             padx=8,
             cursor="hand2",
             command=self.clear_log,
-        ).pack(side="right", padx=4, pady=2)
+        )
+        btn_clear.pack(side="right", padx=4, pady=2)
+        ToolTip(btn_clear, "Clear the System Log console display.")
 
         self.btn_expand = tk.Button(
             log_hdr,
@@ -177,6 +182,7 @@ class MonitoringPanel(ttk.Frame):
             command=self.toggle_log_expand,
         )
         self.btn_expand.pack(side="right", padx=2, pady=2)
+        ToolTip(self.btn_expand, "Expand or collapse the System Log console height.")
 
         self.txt_log = tk.Text(
             self.log_frame,
@@ -206,14 +212,15 @@ class MonitoringPanel(ttk.Frame):
         self.ax.set_ylabel("Temperature (°C)", fontsize=9)
         self.ax.grid(True, linestyle=":", alpha=0.6)
         self.fig.tight_layout()
+        self.fig.subplots_adjust(bottom=0.24)
 
     def _update_legend(self) -> None:
         handles, _ = self.ax.get_legend_handles_labels()
         if handles:
             self.ax.legend(
-                loc="lower center",
-                bbox_to_anchor=(0.5, 1.02),
-                ncol=min(4, len(handles)),
+                loc="upper center",
+                bbox_to_anchor=(0.5, -0.18),
+                ncol=4,
                 fontsize=8,
                 frameon=True,
                 framealpha=0.9,
