@@ -148,6 +148,14 @@ class SurfaceTempTestEngine:
 
     def connect_and_verify(self, raise_on_error: bool = True) -> Dict[str, Any]:
         """Connects enabled instruments independently and runs Datalogger Auto-Sense Channel."""
+        validation_errors = validate_settings(self.settings)
+        if validation_errors:
+            if raise_on_error:
+                raise ConnectionError("; ".join(validation_errors))
+            return {
+                "device_status": {},
+                "errors": {"settings": "; ".join(validation_errors)},
+            }
         self.disconnect_all()
         self.build_drivers()
         info: Dict[str, Any] = {}

@@ -1,5 +1,9 @@
 import tkinter as tk
 from tkinter import ttk
+import socket
+import subprocess
+import threading
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from config.settings_manager import sanitize_channel_settings, validate_settings
@@ -42,6 +46,7 @@ class SetupPanel(ttk.Frame):
         self._update_chamber_state()
         self._update_pm_state()
         self._update_power_mode_ui()
+        self._start_address_discovery()
         self._sync_psu_output_state()
 
     def _init_vars(self) -> None:
@@ -157,20 +162,22 @@ class SetupPanel(ttk.Frame):
                 command=self._update_chamber_state,
             )
         )
-        self.chk_chamber.pack(side="left")
-        self.ent_ch_gpib = self._register(ttk.Entry(r_ch1, textvariable=self.chamber_gpib_var, width=16))
-        self.ent_ch_gpib.pack(side="right")
+        self.chk_chamber.pack(side="left", padx=(0, 4))
+        self.ent_ch_gpib = self._register(
+            ttk.Combobox(r_ch1, textvariable=self.chamber_gpib_var, width=18, state="normal")
+        )
+        self.ent_ch_gpib.pack(side="left")
 
         r_ch2 = ttk.Frame(eq_lf)
         r_ch2.pack(fill="x", pady=2)
         setpoint_label = ttk.Label(r_ch2, text="Setpoint (°C):")
         setpoint_label.grid(row=0, column=0, sticky="w")
-        self.ent_ch_sp = self._register(ttk.Entry(r_ch2, textvariable=self.chamber_sp_var, width=7))
-        self.ent_ch_sp.grid(row=0, column=1, sticky="ew", padx=(3, 8))
+        self.ent_ch_sp = self._register(ttk.Entry(r_ch2, textvariable=self.chamber_sp_var, width=6))
+        self.ent_ch_sp.grid(row=0, column=1, sticky="w", padx=(3, 8))
         soak_label = ttk.Label(r_ch2, text="Soak (min):")
         soak_label.grid(row=0, column=2, sticky="w")
         self.ent_ch_soak = self._register(ttk.Entry(r_ch2, textvariable=self.chamber_soak_var, width=6))
-        self.ent_ch_soak.grid(row=0, column=3, sticky="ew", padx=(3, 8))
+        self.ent_ch_soak.grid(row=0, column=3, sticky="w", padx=(3, 8))
         post_label = ttk.Label(r_ch2, text="Post:")
         post_label.grid(row=0, column=4, sticky="w")
         self.cb_ch_post = self._register(
@@ -199,7 +206,10 @@ class SetupPanel(ttk.Frame):
         )
         self.cb_psu_model.pack(side="left", padx=3)
         self.cb_psu_model.bind("<<ComboboxSelected>>", lambda _e: self._sync_psu_output_state())
-        self._register(ttk.Entry(r_psu, textvariable=self.psu_gpib_var, width=14)).pack(side="left", padx=3)
+        self.ent_psu_gpib = self._register(
+            ttk.Combobox(r_psu, textvariable=self.psu_gpib_var, width=18, state="normal")
+        )
+        self.ent_psu_gpib.pack(side="left", padx=3)
         self.cb_psu_ch = self._register(
             SafeCombobox(r_psu, textvariable=self.psu_ch_var, values=("OUT1", "OUT2"), width=6)
         )
@@ -216,7 +226,10 @@ class SetupPanel(ttk.Frame):
         self._register(
             SafeCombobox(r_dl, textvariable=self.dl_model_var, values=YokogawaDataloggerLAN.SUPPORTED_MODELS, width=15)
         ).pack(side="left", padx=3)
-        self._register(ttk.Entry(r_dl, textvariable=self.dl_ip_var, width=12)).pack(side="left", padx=2)
+        self.ent_dl_ip = self._register(
+            ttk.Combobox(r_dl, textvariable=self.dl_ip_var, width=13, state="normal")
+        )
+        self.ent_dl_ip.pack(side="left", padx=2)
         ttk.Label(r_dl, text=":").pack(side="left")
         self._register(ttk.Entry(r_dl, textvariable=self.dl_port_var, width=6)).pack(side="left", padx=2)
 
@@ -248,8 +261,24 @@ class SetupPanel(ttk.Frame):
             SafeCombobox(r_pm, textvariable=self.pm_model_var, values=YokogawaPowerMeter.SUPPORTED_MODELS, width=20)
         )
         self.cb_pm_model.pack(side="left", padx=3)
-        self.ent_pm_gpib = self._register(ttk.Entry(r_pm, textvariable=self.pm_gpib_var, width=14))
+        self.ent_pm_gpib = self._register(
+            ttk.Combobox(r_pm, textvariable=self.pm_gpib_var, width=18, state="normal")
+        )
         self.ent_pm_gpib.pack(side="left", padx=2)
+
+        r_refresh = ttk.Frame(eq_lf)
+        r_refresh.pack(fill="x", pady=(2, 0))
+        self.btn_refresh_addresses = ttk.Button(
+            r_refresh,
+            text="↻",
+            width=3,
+            command=self._start_address_discovery,
+        )
+        self.btn_refresh_addresses.pack(side="right")
+        ToolTip(
+            self.btn_refresh_addresses,
+            "Scan for connected VISA instruments and Datalogger LAN IP addresses",
+        )
 
         # Connect button INSIDE Equipment Setup area
         self.btn_connect = self._register(
@@ -326,7 +355,7 @@ class SetupPanel(ttk.Frame):
         r_tgt.pack(fill="x", pady=2)
         self.lbl_target = ttk.Label(r_tgt, text="Target Power (W):")
         self.lbl_target.pack(side="left")
-        self.ent_target = self._register(ttk.Entry(r_tgt, textvariable=self.target_val_var, width=10))
+        self.ent_target = self._register(ttk.Entry(r_tgt, textvariable=self.target_val_var, width=7))
         self.ent_target.pack(side="left", padx=6)
         target_text = "Target voltage (V) in Constant Voltage mode or target power (W) in Constant Power mode applied to the UUT during single-stage testing."
         ToolTip(self.lbl_target, target_text)
@@ -345,7 +374,7 @@ class SetupPanel(ttk.Frame):
             "Runs multiple sequential power or voltage stages automatically, "
             "advancing after thermal stability or timeout.",
         )
-        self.ent_steps = self._register(ttk.Entry(r_ms, textvariable=self.steps_str_var))
+        self.ent_steps = self._register(ttk.Entry(r_ms, textvariable=self.steps_str_var, width=22))
         self.ent_steps.pack(side="left", fill="x", expand=True, padx=(4, 0))
 
         # ---- 3. SAFETY & LIMITS (Mandatory protections hidden & always ON) ----
@@ -357,7 +386,7 @@ class SetupPanel(ttk.Frame):
         ovp_label = ttk.Label(r_sf1, text="OVP (V):")
         ovp_label.grid(row=0, column=0, sticky="w")
         ovp_entry = self._register(ttk.Entry(r_sf1, textvariable=self.ovp_var, width=7))
-        ovp_entry.grid(row=0, column=1, sticky="ew", padx=(3, 8))
+        ovp_entry.grid(row=0, column=1, sticky="w", padx=(3, 8))
         ovp_text = (
             "Over-Voltage Protection (V): PSU hardware voltage limit to prevent "
             "excessive voltage across the UUT."
@@ -368,7 +397,7 @@ class SetupPanel(ttk.Frame):
         ocp_label = ttk.Label(r_sf1, text="OCP (A):")
         ocp_label.grid(row=0, column=2, sticky="w")
         ocp_entry = self._register(ttk.Entry(r_sf1, textvariable=self.ocp_var, width=7))
-        ocp_entry.grid(row=0, column=3, sticky="ew", padx=(3, 8))
+        ocp_entry.grid(row=0, column=3, sticky="w", padx=(3, 8))
         ocp_text = (
             "Over-Current Protection (A): PSU hardware current limit to protect "
             "the UUT and setup from over-current or short circuits."
@@ -379,7 +408,7 @@ class SetupPanel(ttk.Frame):
         max_temp_label = ttk.Label(r_sf1, text="Max Temp (°C):")
         max_temp_label.grid(row=0, column=4, sticky="w")
         max_temp_entry = self._register(ttk.Entry(r_sf1, textvariable=self.max_temp_var, width=7))
-        max_temp_entry.grid(row=0, column=5, sticky="ew", padx=3)
+        max_temp_entry.grid(row=0, column=5, sticky="w", padx=3)
         r_sf1.columnconfigure(1, weight=1)
         r_sf1.columnconfigure(3, weight=1)
         r_sf1.columnconfigure(5, weight=1)
@@ -395,7 +424,7 @@ class SetupPanel(ttk.Frame):
         sense_label = ttk.Label(r_sf2, text="Sense Pulse:")
         sense_label.grid(row=0, column=0, sticky="w")
         sense_v_entry = self._register(ttk.Entry(r_sf2, textvariable=self.sense_v_var, width=5))
-        sense_v_entry.grid(row=0, column=1, sticky="ew", padx=(3, 1))
+        sense_v_entry.grid(row=0, column=1, sticky="w", padx=(2, 6))
         sense_s_entry = self._register(ttk.Entry(r_sf2, textvariable=self.sense_s_var, width=5))
         sense_text = (
             "Initial low-voltage pulse (1.0 V for 3.0 s) applied before main power "
@@ -404,19 +433,19 @@ class SetupPanel(ttk.Frame):
         ToolTip(sense_label, sense_text)
         ToolTip(sense_v_entry, sense_text)
         ToolTip(sense_s_entry, sense_text)
-        ttk.Label(r_sf2, text="V /").grid(row=0, column=2, sticky="w")
-        sense_s_entry.grid(row=0, column=3, sticky="ew", padx=(2, 1))
+        ttk.Label(r_sf2, text="V /").grid(row=0, column=2, sticky="w", padx=(0, 2))
+        sense_s_entry.grid(row=0, column=3, sticky="w", padx=(2, 6))
         grace_label = ttk.Label(r_sf2, text="s   Grace:")
         grace_label.grid(row=0, column=4, sticky="w")
         grace_entry = self._register(ttk.Entry(r_sf2, textvariable=self.grace_s_var, width=5))
-        grace_entry.grid(row=0, column=5, sticky="ew", padx=(3, 1))
+        grace_entry.grid(row=0, column=5, sticky="w", padx=(2, 6))
         grace_text = (
             "Startup grace period (s) after main power turns ON before transient "
             "burn/fault checks engage, preventing false trips during initial ramp."
         )
         ToolTip(grace_label, grace_text)
         ToolTip(grace_entry, grace_text)
-        ttk.Label(r_sf2, text="s").grid(row=0, column=6, sticky="w")
+        ttk.Label(r_sf2, text="s").grid(row=0, column=6, sticky="w", padx=(2, 6))
         r_sf2.columnconfigure(1, weight=1)
         r_sf2.columnconfigure(3, weight=1)
         r_sf2.columnconfigure(5, weight=1)
@@ -467,6 +496,124 @@ class SetupPanel(ttk.Frame):
 
     def refresh_channel_summary(self) -> None:
         self.channel_summary_var.set(self._format_channel_summary())
+
+    @staticmethod
+    def _probe_datalogger_ip(ip: str, port: int) -> bool:
+        try:
+            with socket.create_connection((ip, port), timeout=0.12):
+                return True
+        except OSError:
+            return False
+
+    def _get_ip_candidates(self, saved_ip: str) -> List[str]:
+        candidates = set()
+        if saved_ip and " " not in saved_ip:
+            candidates.add(saved_ip)
+
+        try:
+            sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            sock.connect(("8.8.8.8", 80))
+            local_ip = sock.getsockname()[0]
+            sock.close()
+            prefix = ".".join(local_ip.split(".")[:3])
+            candidates.update(f"{prefix}.{i}" for i in range(1, 255))
+        except OSError:
+            pass
+
+        try:
+            output = subprocess.check_output(
+                ["arp", "-a"],
+                stderr=subprocess.DEVNULL,
+                timeout=1.0,
+                text=True,
+            )
+            for line in output.splitlines():
+                fields = line.split()
+                if fields and fields[0].count(".") == 3:
+                    candidates.add(fields[0])
+        except (OSError, subprocess.SubprocessError):
+            pass
+        return sorted(candidates)
+
+    def _apply_address_choices(
+        self,
+        combobox: ttk.Combobox,
+        variable: tk.StringVar,
+        choices: List[str],
+        placeholder: str,
+    ) -> None:
+        current = variable.get().strip()
+        valid_saved = current not in ("", placeholder)
+        if choices:
+            values = list(dict.fromkeys([current] + choices)) if valid_saved else choices
+            combobox.configure(values=values)
+            if not valid_saved:
+                variable.set(choices[0])
+        else:
+            combobox.configure(values=[current, placeholder] if valid_saved else [placeholder])
+            if not valid_saved:
+                variable.set(placeholder)
+
+    def _start_address_discovery(self) -> None:
+        saved_ip = self.dl_ip_var.get().strip()
+        port = int(self.dl_port_var.get()) if self.dl_port_var.get().strip().isdigit() else 34318
+
+        def worker() -> None:
+            visa_resources: List[str] = []
+            try:
+                import pyvisa
+                rm = pyvisa.ResourceManager()
+                visa_resources = list(rm.list_resources())
+            except Exception:
+                visa_resources = []
+
+            reachable_ips: List[str] = []
+            candidates = self._get_ip_candidates(saved_ip)
+            with ThreadPoolExecutor(max_workers=64) as executor:
+                futures = {
+                    executor.submit(self._probe_datalogger_ip, ip, port): ip
+                    for ip in candidates
+                }
+                for future in as_completed(futures):
+                    ip = futures[future]
+                    try:
+                        if future.result():
+                            reachable_ips.append(ip)
+                    except Exception:
+                        pass
+            reachable_ips.sort()
+
+            def update() -> None:
+                visa_choices = visa_resources or []
+                self._apply_address_choices(
+                    self.ent_ch_gpib,
+                    self.chamber_gpib_var,
+                    visa_choices,
+                    "No VISA found",
+                )
+                self._apply_address_choices(
+                    self.ent_psu_gpib,
+                    self.psu_gpib_var,
+                    visa_choices,
+                    "No VISA found",
+                )
+                self._apply_address_choices(
+                    self.ent_pm_gpib,
+                    self.pm_gpib_var,
+                    visa_choices,
+                    "No VISA found",
+                )
+                ip_choices = reachable_ips or []
+                self._apply_address_choices(
+                    self.ent_dl_ip,
+                    self.dl_ip_var,
+                    ip_choices,
+                    "No IP found",
+                )
+
+            self.after(0, update)
+
+        threading.Thread(target=worker, daemon=True).start()
 
     def _open_channel_dialog(self) -> None:
         dl = self.settings["datalogger"]
@@ -567,6 +714,7 @@ class SetupPanel(ttk.Frame):
             self._update_pm_state()
             self._update_power_mode_ui()
             self._sync_psu_output_state(running=False)
+        self.btn_refresh_addresses.configure(state="disabled" if running else "normal")
         self.btn_start.configure(state="disabled" if running else "normal")
         self.btn_estop.configure(state="normal" if running else "disabled")
 

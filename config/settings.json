@@ -36,7 +36,7 @@
   },
   "power_meter": {
     "use_power_meter": true,
-    "model": "Yokogawa WT310E",
+    "model": "Yokogawa WT210",
     "gpib_address": "GPIB0::3::INSTR"
   },
   "test_params": {

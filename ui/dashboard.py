@@ -310,6 +310,37 @@ class SurfaceTempDashboardApp:
                 self.setup_panel.refresh_channel_summary()
                 self._save_settings()
                 self.lbl_status.configure(text=" STATUS: CONNECTED & VERIFIED ", bg="#2E7D32")
+                enabled_instruments = ["psu", "datalogger"]
+                if bool(self.settings["chamber"].get("use_chamber", False)):
+                    enabled_instruments.append("chamber")
+                if bool(self.settings["power_meter"].get("use_power_meter", False)):
+                    enabled_instruments.append("power_meter")
+
+                all_enabled_connected = (
+                    not payload.get("warnings")
+                    and all(
+                        key in device_status and bool(device_status[key].get("ok"))
+                        for key in enabled_instruments
+                    )
+                )
+                if all_enabled_connected:
+                    labels = {
+                        "psu": "PSU",
+                        "datalogger": "Datalogger",
+                        "chamber": "Chamber",
+                        "power_meter": "Power Meter",
+                    }
+                    connected_list = "\n".join(
+                        f"- {labels[key]}" for key in enabled_instruments
+                    )
+                    mode_text = "\n\n(Simulation Mode)" if bool(self.settings.get("simulation_mode", True)) else ""
+                    messagebox.showinfo(
+                        "Connection Successful",
+                        "Connection Successful!\n\n"
+                        "All enabled instruments are connected and ready.\n"
+                        f"{connected_list}"
+                        f"{mode_text}",
+                    )
         elif evt == "connect_err":
             self.setup_panel.btn_connect.configure(state="normal", text="Connect")
             self._connected_signature = None
@@ -339,8 +370,8 @@ class SurfaceTempDashboardApp:
 
     def _handle_connect(self) -> None:
         try:
-            self.setup_panel.apply_to_settings()
             self.settings["simulation_mode"] = bool(self.sim_mode_var.get())
+            self.setup_panel.apply_to_settings()
             self.settings["datalogger"]["auto_sense_channels"] = bool(self.setup_panel.dl_autosense_var.get())
             self.settings_mgr.save()
         except ValueError as exc:
@@ -365,8 +396,8 @@ class SurfaceTempDashboardApp:
 
     def _handle_start(self) -> None:
         try:
-            self.setup_panel.apply_to_settings()
             self.settings["simulation_mode"] = bool(self.sim_mode_var.get())
+            self.setup_panel.apply_to_settings()
             self.settings_mgr.save()
         except ValueError as exc:
             messagebox.showerror("Invalid Settings", f"Please check the numeric setting values: {exc}")

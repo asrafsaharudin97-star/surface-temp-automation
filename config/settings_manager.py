@@ -85,6 +85,20 @@ def validate_settings(settings: Dict[str, Any]) -> list[str]:
     psu_cfg = settings.get("psu", {})
     tp_cfg = settings.get("test_params", {})
     ch_cfg = settings.get("chamber", {})
+    pm_cfg = settings.get("power_meter", {})
+
+    if not bool(settings.get("simulation_mode", True)):
+        placeholder_addresses = ("", "No VISA found", "No IP found")
+        if ch_cfg.get("use_chamber", False):
+            if str(ch_cfg.get("gpib_address", "")).strip() in placeholder_addresses:
+                errors.append("Chamber GPIB address is required in Live Hardware Mode.")
+        if str(psu_cfg.get("gpib_address", "")).strip() in placeholder_addresses:
+            errors.append("PSU GPIB address is required in Live Hardware Mode.")
+        if str(dl_cfg.get("ip_address", "")).strip() in placeholder_addresses:
+            errors.append("Datalogger IP address is required in Live Hardware Mode.")
+        if pm_cfg.get("use_power_meter", False):
+            if str(pm_cfg.get("gpib_address", "")).strip() in placeholder_addresses:
+                errors.append("Power Meter GPIB address is required in Live Hardware Mode.")
 
     if dl_cfg.get("ambient_channel", "CH01") != "CH01":
         errors.append("Ambient channel must be CH01.")
