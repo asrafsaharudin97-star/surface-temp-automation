@@ -1,38 +1,38 @@
 # Surface Temperature Test Automation (v3.29)
 
-Sistem automasi ujian suhu permukaan (*surface temperature test*) untuk PC makmal Windows **tanpa Microsoft Excel**, lengkap dengan kawalan GPIB/LAN, perlindungan keselamatan mandatori, dan penjanaan laporan `.csv`, `.png`, serta `.txt`.
+A Windows laboratory surface-temperature test automation system for PCs that operates **without Microsoft Excel**, with GPIB/LAN equipment control, mandatory safety protection, and `.csv`, `.png`, and `.txt` report generation.
 
-## Ciri Utama (v3.29)
-- **Perkakasan Disokong:**
-  - **Chamber (Opsyenal):** ESPEC SH-242 (GPIB) — suhu *setpoint* & tempoh *soak* boleh laras bebas; pemasa *soak* hanya bermula apabila suhu masuk julat `Setpoint ± 2.0 °C`.
+## Main Features (v3.29)
+- **Supported Hardware:**
+  - **Chamber (optional):** ESPEC SH-242 (GPIB) — setpoint temperature and soak duration can be configured independently; the soak timer starts only when the temperature enters the `Setpoint ± 2.0 °C` range.
   - **PSU:** Keysight E3633A / E3648A (GPIB, `OUT1`/`OUT2`, OVP/OCP).
-  - **Datalogger:** Yokogawa GP10 / GP20 / DX220 via LAN (`192.168.0.10`, port lalai **`34318`**) dengan **Auto-Sense Channel** (saluran aktif pertama = Ambient, selebihnya = UUT).
-  - **Power Meter (Opsyenal):** Yokogawa siri WT (`WT310E`, `WT310`, `WT210`, `WT500`) via GPIB.
-- **Kawalan Kuasa & Urutan Ujian:**
-  - Rekod `T_amb,init` -> Chamber Soak -> **Sense Pulse (`1.0 V` / `3.0 s`)** ukur `R_initial` -> Kuasa Utama ON (`5 s` Grace Period).
-  - Logik **CV** & **CP** diasingkan (*Single-Stage* lalai, *Multi-Step* opsyenal). Mod CP menggunakan `V_start = sqrt(P_target * R_initial)` (*soft-start* 90%) dan **Pilihan A** untuk had tepu (*compliance*): kekal pada had OVP/OCP, rekod amaran, teruskan hingga tamat normal.
-  - *Sampling* 10 saat (`3x retry`), syarat stabil `<= ±1.0 °C/jam` selama 1 jam penuh, *Max Timeout* 3 jam/fasa, rekod `R_final` & `Delta R%` sebelum `OUTP OFF`.
-- **Keselamatan Mandatori (Aktif 100% di Latar Belakang):**
-  - **Component Burn** & **TC Open/Burn:** Auto-Abort (`OUTP OFF`), penggera audio/visual, simpan laporan bukti.
-  - **TC Detached:** Auto-PAUSE (PSU kekal ON) + penggera audio & *pop-up* supaya **Tester** lekatkan semula TC & tekan `RESUME`.
-  - **Failsafe Sistem:** Sekatan tutup tetingkap (`X`) semasa ujian aktif, `atexit` `OUTP OFF`, dan Windows *Keep-Awake* (`SetThreadExecutionState`).
-- **Laporan Tanpa Excel:**
-  - Nama fail: `YYYYMMDD_HHMMSS_<SampleID>.csv / .png / .txt` (lengkap dengan metadata `Sample ID`, `Tester`, `Notes` — tanpa label Pass/Fail).
+  - **Datalogger:** Yokogawa GP10 / GP20 / DX220 via LAN (`192.168.0.10`, default port **`34318`**) with **Auto-Sense Channel** support (the first active channel is Ambient; the remaining channels are UUT).
+  - **Power Meter (optional):** Yokogawa WT series (`WT310E`, `WT310`, `WT210`, `WT500`) via GPIB.
+- **Power Control and Test Sequence:**
+  - Record `T_amb,init` -> Chamber soak -> **Sense pulse (`1.0 V` / `3.0 s`)** to measure `R_initial` -> Main power ON (5-second grace period).
+  - Constant-voltage (CV) and constant-power (CP) logic are separated (default: *Single-Stage*, optional: *Multi-Step*). CP mode uses `V_start = sqrt(P_target * R_initial)` with 90% soft-start and **Option A** for saturation limits (compliance): remain at the OVP/OCP limit, record a warning, and continue until normal completion.
+  - 10-second sampling (`3x retry`), stability requirement of `<= ±1.0 °C/hour` for a full hour, maximum timeout of 3 hours per phase, and record `R_final` and `Delta R%` before `OUTP OFF`.
+- **Mandatory Safety (Active 100% in the Background):**
+  - **Component Burn** and **TC Open/Burn:** Automatic abort (`OUTP OFF`), audio/visual alarms, and evidence report saving.
+  - **TC Detached:** Automatic pause (PSU remains ON), plus audio alarms and a popup prompting the tester to reconnect the TC and press `RESUME`.
+  - **System Failsafe:** Prevent window closure (`X`) while a test is active, `atexit` `OUTP OFF`, and Windows keep-awake using `SetThreadExecutionState`.
+- **Reports Without Excel:**
+  - File names: `YYYYMMDD_HHMMSS_<SampleID>.csv / .png / .txt`, including `Sample ID`, `Tester`, and `Notes` metadata, with no Pass/Fail labels.
 
-## Cara Jalankan (Python)
+## Running the Application (Python)
 ```bash
 pip install -r requirements.txt
 python main.py
 ```
 
-## Cara Jalankan Ujian Integrasi & Stress Test 12 Jam
+## Running the Integration and 12-Hour Stress Tests
 ```bash
 python -m unittest discover -s tests -v
 ```
 
-## Cara Bina `.exe` Standalone (`--noconsole`)
-Klik dua kali **`build_exe.bat`** di PC Windows, atau jalankan:
+## Building the Standalone `.exe` (`--noconsole`)
+Double-click **`build_exe.bat`** on a Windows PC, or run:
 ```bash
 pyinstaller --clean surface_temp_automation.spec
 ```
-Fail `.exe` akan dijana di `dist\SurfaceTempAutomation_v3.29.exe`.
+The `.exe` file will be generated at `dist\SurfaceTempAutomation_v3.29.exe`.
