@@ -12,7 +12,7 @@ surface-temp-automation/
 ├── config/                        # Settings persistence & defaults (settings_manager.py, settings.json)
 ├── core/                          # Test orchestration engine, CP/CV controllers, safety monitor, models & guard
 ├── drivers/                       # Instrument drivers (PSU, Datalogger LAN, Chamber, Power Meter) & LabSimulator
-├── reporting/                     # Streamed CSV logging, PNG chart generation & TXT summary export
+├── reporting/                     # Streamed CSV, PNG/TXT export, and shared Matplotlib plot helpers
 ├── reports/                       # Output directory for generated test reports (CSV, PNG, TXT)
 ├── ui/                            # Tkinter desktop GUI (dashboard, setup/monitoring panels, dialogs, widgets)
 └── tests/                         # Integration, stress & bugfix unit tests
@@ -58,7 +58,7 @@ surface-temp-automation/
 | :--- | :--- | :--- | :--- |
 | **Root** | `main.py` | `main()` | Initializes Tk root and starts `SurfaceTempDashboardApp` |
 | **Root** | `build_exe.bat`, `surface_temp_automation.spec` | — | PyInstaller packaging configuration for Windows executable |
-| **Config** | `config/settings_manager.py` | `SettingsManager` (`load`, `save`, `get_report_dir`), `get_app_root()`, `_deep_merge()` | Loads/merges/persists `settings.json` and resolves report directory |
+| **Config** | `config/settings_manager.py` | `SettingsManager` (`load`, `save`, `get_report_dir`), `sanitize_channel_settings()`, `validate_settings()`, `get_app_root()`, `_deep_merge()` | Loads/merges/persists `settings.json`, sanitizes TC channels, and centrally validates settings |
 | **Core** | `core/test_engine.py` | `SurfaceTempTestEngine` (`build_drivers`, `disconnect_all`, `connect_and_verify`, `start`, `run_blocking`, `emergency_stop`, `_run_sequence`) | Runs full test lifecycle (soak, sense pulse, multi-step power, sampling, stability, export) |
 | **Core** | `core/cp_controller.py` | `CPController` (`calculate_v_start`, `start_step`, `update`) | Constant-Power closed-loop voltage stepping & compliance handling |
 | **Core** | `core/cv_controller.py` | `CVController` (`start_step`, `update`) | Constant-Voltage step control & compliance checking |
@@ -71,6 +71,7 @@ surface-temp-automation/
 | **Drivers** | `drivers/power_meter.py` | `YokogawaPowerMeter` (`connect`, `disconnect`, `measure_vip`) | Precision V/I/P measurements via Yokogawa power meter |
 | **Drivers** | `drivers/simulator.py` | `LabSimulator` (`reset`, `step_physics`, `get_current_resistance`, `get_electrical_readout`, `get_channel_temp`) | Thermal & electrical physics simulation plus fault injection |
 | **Reporting** | `reporting/exporter.py` | `ReportExporter` (`open_csv_stream`, `append_sample`, `close_csv_stream`, `generate_png_graph`, `build_txt_report_text`, `finalize_reports`), `sanitize_filename()`, `format_hms()` | Streams sample CSV and generates PNG temperature/power plot & TXT summary |
+| **Reporting** | `reporting/plot_helper.py` | `sort_channels`, `apply_bottom_legend`, shared Matplotlib curve colors/styles | Provides pure-Matplotlib channel ordering and consistent live/export graph styling |
 | **UI** | `ui/dashboard.py` | `SurfaceTempDashboardApp` (`_handle_connect`, `_handle_start`, `_handle_emergency_stop`, `_dispatch_event`, `_on_sim_toggle`, `_on_close_window`) | Main window coordinating setup, engine thread events & close protection |
 | **UI** | `ui/setup_panel.py` | `SetupPanel` (`apply_to_settings`, `set_running_state`, `update_connection_indicators`, `_update_power_mode_ui`, `_open_channel_dialog`, `refresh_channel_summary`) | Configuration form, per-device connection indicators, CP/CV targets & channels |
 | **UI** | `ui/monitoring_panel.py` | `MonitoringPanel` (`reset_for_new_test`, `update_sample`, `mark_power_started`, `append_log`, `set_report_preview`) | Live Matplotlib charts, metric cards, scrollable log & report viewer |

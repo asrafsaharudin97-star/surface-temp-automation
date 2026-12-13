@@ -7,6 +7,16 @@ from matplotlib.figure import Figure
 
 from core.models import SampleRecord
 from reporting.exporter import format_hms
+from reporting.plot_helper import (
+    AMBIENT_COLOR,
+    AMBIENT_LINEWIDTH,
+    AMBIENT_ZORDER,
+    UUT_COLORS,
+    UUT_LINEWIDTH,
+    UUT_ZORDER,
+    apply_bottom_legend,
+    sort_channels,
+)
 from ui.widgets import ToolTip
 
 
@@ -21,7 +31,7 @@ class MonitoringPanel(ttk.Frame):
 
     MAX_TABLE_ROWS = 200
     MAX_LOG_LINES = 500
-    COLORS = ["#D62728", "#FF7F0E", "#2CA02C", "#1F77B4", "#9467BD", "#8C564B"]
+    COLORS = list(UUT_COLORS)
 
     def __init__(self, parent: tk.Widget, on_open_folder: Callable[[], None]):
         super().__init__(parent)
@@ -215,34 +225,7 @@ class MonitoringPanel(ttk.Frame):
         self.fig.subplots_adjust(bottom=0.24)
 
     def _update_legend(self) -> None:
-        handles, labels = self.ax.get_legend_handles_labels()
-        if handles:
-            def channel_number(label: str) -> Optional[int]:
-                for token in label.upper().split():
-                    if token.startswith("CH") and token[2:].isdigit():
-                        return int(token[2:])
-                return None
-
-            def legend_rank(item):
-                handle, label = item
-                if "(AMBIENT)" in label.upper():
-                    return (0, 0, label)
-                num = channel_number(label)
-                if num is not None:
-                    return (1, num, label)
-                return (2, 0, label)
-
-            ordered = sorted(zip(handles, labels), key=legend_rank)
-            self.ax.legend(
-                [handle for handle, _ in ordered],
-                [label for _, label in ordered],
-                loc="upper center",
-                bbox_to_anchor=(0.5, -0.18),
-                ncol=4,
-                fontsize=8,
-                frameon=True,
-                framealpha=0.9,
-            )
+        apply_bottom_legend(self.ax, fontsize=8)
         self.ax.set_title("Temperature Profile vs Time", fontsize=10, fontweight="bold", pad=28)
         self.fig.tight_layout()
 
@@ -271,18 +254,18 @@ class MonitoringPanel(ttk.Frame):
             self.tree.delete(item)
 
         self._init_empty_axes()
-        sorted_uut_items = sorted(
-            uut_labels.items(),
-            key=lambda item: int(item[0][2:])
-            if item[0].upper().startswith("CH") and item[0][2:].isdigit()
-            else 999,
-        )
+        sorted_channels = sort_channels(uut_labels.keys())
+        sorted_uut_items = [
+            (channel, uut_labels[channel])
+            for channel in sorted_channels
+            if channel.upper() != "CH01"
+        ]
         amb_line, = self.ax.plot(
             [], [],
             label=f"{ambient_ch} (Ambient)",
-            color="#7F8C8D",
-            linewidth=1.4,
-            zorder=2,
+            color=AMBIENT_COLOR,
+            linewidth=AMBIENT_LINEWIDTH,
+            zorder=AMBIENT_ZORDER,
         )
         self._lines["AMBIENT"] = amb_line
         for idx, (ch, lbl) in enumerate(sorted_uut_items):
@@ -290,8 +273,8 @@ class MonitoringPanel(ttk.Frame):
                 [], [],
                 label=f"{ch} ({lbl})",
                 color=self.COLORS[idx % len(self.COLORS)],
-                linewidth=1.8,
-                zorder=3,
+                linewidth=UUT_LINEWIDTH,
+                zorder=UUT_ZORDER,
             )
             self._lines[ch] = line
 

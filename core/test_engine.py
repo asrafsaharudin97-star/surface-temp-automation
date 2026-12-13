@@ -5,6 +5,7 @@ from collections import deque
 from pathlib import Path
 from typing import Any, Callable, Deque, Dict, List, Optional, Tuple
 
+from config.settings_manager import sanitize_channel_settings, validate_settings
 from core.cp_controller import CPController
 from core.cv_controller import CVController
 from core.models import SafetyEvent, SampleRecord, TestSummary
@@ -354,16 +355,29 @@ class SurfaceTempTestEngine:
         self.guard.enable_keep_awake()
 
         try:
+            if self.psu is None:
+                self.build_drivers()
+
+            validation_errors = validate_settings(self.settings)
+            if validation_errors:
+                raise RuntimeError("Invalid settings: " + "; ".join(validation_errors))
+            sanitize_channel_settings(self.settings)
+
             # Ensure drivers connected
             if self.psu is None or not self.psu.connected or self.datalogger is None or not self.datalogger.connected:
                 self.connect_and_verify()
 
             # Re-read channels in case Auto-Sense updated them
+            validation_errors = validate_settings(self.settings)
+            if validation_errors:
+                raise RuntimeError("Invalid settings: " + "; ".join(validation_errors))
+            sanitize_channel_settings(self.settings)
+            validation_errors = validate_settings(self.settings)
+            if validation_errors:
+                raise RuntimeError("Invalid settings: " + "; ".join(validation_errors))
             self.settings["datalogger"]["ambient_channel"] = "CH01"
             ambient_ch = "CH01"
             uut_labels = dict(self.settings["datalogger"]["uut_channels"])
-            if any(str(ch).upper() == "CH01" for ch in uut_labels):
-                raise RuntimeError("Invalid channel configuration: CH01 is reserved for Ambient and cannot be a UUT!")
             all_channels = [ambient_ch] + list(uut_labels.keys())
 
             if not uut_labels:

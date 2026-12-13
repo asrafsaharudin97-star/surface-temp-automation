@@ -2,6 +2,7 @@ import tkinter as tk
 from tkinter import ttk
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+from config.settings_manager import sanitize_channel_settings, validate_settings
 from drivers.datalogger_lan import YokogawaDataloggerLAN
 from drivers.power_meter import YokogawaPowerMeter
 from drivers.psu_driver import KeysightPSU
@@ -616,4 +617,8 @@ class SetupPanel(ttk.Frame):
         s["test_params"]["sense_pulse_v"] = float(self.sense_v_var.get())
         s["test_params"]["sense_pulse_s"] = float(self.sense_s_var.get())
         s["test_params"]["grace_period_s"] = float(self.grace_s_var.get())
+        sanitize_channel_settings(s)
+        errors = validate_settings(s)
+        if errors:
+            raise ValueError("\n".join(errors))
         return s

@@ -65,7 +65,7 @@ def _deep_merge(base: Dict[str, Any], override: Dict[str, Any]) -> Dict[str, Any
     return result
 
 
-def _sanitize_channel_settings(settings: Dict[str, Any]) -> None:
+def sanitize_channel_settings(settings: Dict[str, Any]) -> None:
     dl_cfg = settings.setdefault("datalogger", {})
     dl_cfg["ambient_channel"] = "CH01"
     uut_channels = dl_cfg.get("uut_channels")
@@ -77,6 +77,79 @@ def _sanitize_channel_settings(settings: Dict[str, Any]) -> None:
         if str(ch).upper() != "CH01" and str(label).strip()
     }
     dl_cfg["uut_channels"] = cleaned or {"CH02": "UUT 1"}
+
+
+def validate_settings(settings: Dict[str, Any]) -> list[str]:
+    errors: list[str] = []
+    dl_cfg = settings.get("datalogger", {})
+    psu_cfg = settings.get("psu", {})
+    tp_cfg = settings.get("test_params", {})
+    ch_cfg = settings.get("chamber", {})
+
+    if dl_cfg.get("ambient_channel", "CH01") != "CH01":
+        errors.append("Ambient channel must be CH01.")
+
+    uut_channels = dl_cfg.get("uut_channels")
+    if not isinstance(uut_channels, dict) or not uut_channels:
+        errors.append("At least one UUT channel must be selected.")
+    elif "CH01" in {str(ch).upper() for ch in uut_channels}:
+        errors.append("CH01 cannot be used as a UUT channel.")
+
+    seen_labels = set()
+    if isinstance(uut_channels, dict):
+        for label in uut_channels.values():
+            normalized = str(label).strip()
+            if not normalized:
+                errors.append("UUT labels cannot be empty.")
+                continue
+            key = normalized.lower()
+            if key in seen_labels:
+                errors.append(f"Duplicate UUT label: {normalized}.")
+            seen_labels.add(key)
+
+    model = str(psu_cfg.get("model", "")).upper()
+    channel = str(psu_cfg.get("channel", "OUT1")).upper()
+    if "E3633A" in model and channel != "OUT1":
+        errors.append("Single-output E3633A PSU cannot use Output 2.")
+
+    def positive(key: str, label: str, mapping: Dict[str, Any]) -> None:
+        try:
+            if float(mapping.get(key, 0)) <= 0:
+                errors.append(f"{label} must be > 0.")
+        except (TypeError, ValueError):
+            errors.append(f"{label} must be > 0.")
+
+    positive("ovp_v", "OVP", psu_cfg)
+    positive("ocp_a", "OCP", psu_cfg)
+    positive("max_temp_cutoff_c", "Max Temp", tp_cfg)
+    positive("max_timeout_min", "Max Timeout", tp_cfg)
+
+    power_mode = str(tp_cfg.get("power_mode", "CP")).upper()
+    if tp_cfg.get("multi_step_enabled", False):
+        steps = tp_cfg.get("steps", [])
+        if not steps:
+            errors.append("Multi-step targets must include at least one step.")
+        else:
+            for target in steps:
+                try:
+                    if float(target) <= 0:
+                        errors.append("All multi-step targets must be > 0.")
+                        break
+                except (TypeError, ValueError):
+                    errors.append("All multi-step targets must be > 0.")
+                    break
+    else:
+        target_key = "target_power_w" if power_mode == "CP" else "target_voltage_v"
+        positive(target_key, "Target", tp_cfg)
+
+    if ch_cfg.get("use_chamber", False):
+        try:
+            if float(tp_cfg.get("max_temp_cutoff_c", 0)) <= float(ch_cfg.get("setpoint_c", 0)):
+                errors.append("Max Temp must be greater than the chamber Setpoint.")
+        except (TypeError, ValueError):
+            errors.append("Max Temp must be greater than the chamber Setpoint.")
+
+    return errors
 
 
 class SettingsManager:
@@ -99,11 +172,11 @@ class SettingsManager:
                 self.data = copy.deepcopy(DEFAULT_SETTINGS)
         else:
             self.save()
-        _sanitize_channel_settings(self.data)
+        sanitize_channel_settings(self.data)
         return self.data
 
     def save(self) -> None:
-        _sanitize_channel_settings(self.data)
+        sanitize_channel_settings(self.data)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         tmp_path = self.path.with_suffix(".json.tmp")
         tmp_path.write_text(json.dumps(self.data, indent=2) + "\n", encoding="utf-8")

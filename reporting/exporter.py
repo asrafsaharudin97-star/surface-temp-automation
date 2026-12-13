@@ -9,6 +9,16 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
 from core.models import SampleRecord, TestSummary
+from reporting.plot_helper import (
+    AMBIENT_COLOR,
+    AMBIENT_LINEWIDTH,
+    AMBIENT_ZORDER,
+    UUT_COLORS,
+    UUT_LINEWIDTH,
+    UUT_ZORDER,
+    apply_bottom_legend,
+    sort_channels,
+)
 
 
 def sanitize_filename(name: str) -> str:
@@ -133,24 +143,23 @@ class ReportExporter:
                         uut_series[ch].append(float(raw_v) if raw_v != "" else None)
 
         fig, ax = plt.subplots(figsize=(10.5, 5.5), dpi=150)
-        colors = ["#D62728", "#FF7F0E", "#2CA02C", "#1F77B4", "#9467BD", "#8C564B"]
+        colors = UUT_COLORS
 
         if times_min:
             ax.plot(
                 times_min,
                 amb_series,
                 label="CH01 (Ambient)",
-                color="#7F8C8D",
-                linewidth=1.6,
-                zorder=2,
+                color=AMBIENT_COLOR,
+                linewidth=AMBIENT_LINEWIDTH,
+                zorder=AMBIENT_ZORDER,
             )
 
-            sorted_uut_keys = sorted(
-                self.uut_keys,
-                key=lambda ch: int(ch[2:])
-                if ch.upper().startswith("CH") and ch[2:].isdigit()
-                else 999,
-            )
+            sorted_uut_keys = [
+                channel
+                for channel in sort_channels(self.uut_keys)
+                if channel.upper() != "CH01"
+            ]
             for idx, ch in enumerate(sorted_uut_keys):
                 lbl = f"{ch} ({self.uut_labels[ch]})"
                 ax.plot(
@@ -158,8 +167,8 @@ class ReportExporter:
                     uut_series[ch],
                     label=lbl,
                     color=colors[idx % len(colors)],
-                    linewidth=2.0,
-                    zorder=3,
+                    linewidth=UUT_LINEWIDTH,
+                    zorder=UUT_ZORDER,
                 )
 
             if summary.chamber_used:
@@ -193,16 +202,7 @@ class ReportExporter:
         ax.set_xlabel("Elapsed Time (Minutes)", fontsize=10)
         ax.set_ylabel("Temperature (°C)", fontsize=10)
         ax.grid(True, linestyle=":", alpha=0.6)
-        handles, _ = ax.get_legend_handles_labels()
-        if handles:
-            ax.legend(
-                loc="upper center",
-                bbox_to_anchor=(0.5, -0.18),
-                ncol=4,
-                fontsize=8.5,
-                frameon=True,
-                framealpha=0.9,
-            )
+        apply_bottom_legend(ax, fontsize=8.5)
         fig.tight_layout()
         fig.subplots_adjust(bottom=0.24)
         fig.savefig(self.png_path, bbox_inches="tight")
