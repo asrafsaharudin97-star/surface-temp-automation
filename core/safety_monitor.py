@@ -72,7 +72,7 @@ class SafetyMonitor:
                 SafetyEvent(
                     severity="ABORT",
                     code="TC_OPEN",
-                    message="TC Open/Burnout dikesan pada saluran Ambient!",
+                    message="TC Open/Burnout detected on Ambient channel!",
                     channel="AMBIENT",
                 )
             )
@@ -84,7 +84,7 @@ class SafetyMonitor:
                     SafetyEvent(
                         severity="ABORT",
                         code="TC_OPEN",
-                        message=f"TC Open/Burnout dikesan pada {ch} (bacaan tidak sah/Burnout)!",
+                        message=f"TC Open/Burnout detected on {ch} (invalid/Burnout reading)!",
                         channel=ch,
                     )
                 )
@@ -141,8 +141,8 @@ class SafetyMonitor:
                         severity="ABORT",
                         code="COMPONENT_BURN",
                         message=(
-                            f"Component Burn (Open Circuit): Arus jatuh >80% "
-                            f"(dari {self.baseline_current_a:.3f} A ke {i_meas:.3f} A)!"
+                            f"Component Burn (Open Circuit): Current dropped by more than 80% "
+                            f"(from {self.baseline_current_a:.3f} A to {i_meas:.3f} A)!"
                         ),
                     )
                 )
@@ -156,7 +156,7 @@ class SafetyMonitor:
                         severity="ABORT",
                         code="COMPONENT_BURN",
                         message=(
-                            f"Component Burn (Short Circuit): Rintangan jatuh ke {r_live:.3f} Ω "
+                            f"Component Burn (Short Circuit): Resistance dropped to {r_live:.3f} Ω "
                             f"(<30% R_initial {self.r_initial_ohm:.3f} Ω)!"
                         ),
                     )
@@ -185,7 +185,7 @@ class SafetyMonitor:
                         code="COMPONENT_BURN",
                         message=(
                             f"Component Burn (Thermal Spike) pada {ch}: "
-                            f"+{rate_c_per_min:.1f} °C/min (suhu {temp:.2f} °C)!"
+                            f"+{rate_c_per_min:.1f} °C/min (temperature {temp:.2f} °C)!"
                         ),
                         channel=ch,
                     )
@@ -201,9 +201,9 @@ class SafetyMonitor:
                             severity="PAUSE",
                             code="TC_DETACHED",
                             message=(
-                                f"TC Detached dikesan pada {ch}: Suhu jatuh mendadak "
-                                f"({rate_c_per_min:.1f} °C/min dari {prev_val:.1f} °C ke {temp:.1f} °C). "
-                                "Ujian di-PAUSE (PSU kekal ON). Sila lekatkan semula TC & tekan RESUME."
+                                f"TC Detached detected on {ch}: Temperature dropped rapidly "
+                                f"({rate_c_per_min:.1f} °C/min from {prev_val:.1f} °C to {temp:.1f} °C). "
+                                "Test PAUSED (PSU remains ON). Please reconnect the TC and press RESUME."
                             ),
                             channel=ch,
                         )
@@ -224,8 +224,8 @@ class SafetyMonitor:
                             severity="WARNING",
                             code="NO_TEMP_RISE",
                             message=(
-                                f"[AMARAN] Tiada kenaikan suhu ketara pada {ch} selepas 5 minit "
-                                f"(ΔT = {temp - t0:.2f} °C < 2.0 °C). Semak lekatan TC."
+                                f"[WARNING] No significant temperature rise detected on {ch} after 5 minutes "
+                                f"(ΔT = {temp - t0:.2f} °C < 2.0 °C). Check TC attachment."
                             ),
                             channel=ch,
                         )

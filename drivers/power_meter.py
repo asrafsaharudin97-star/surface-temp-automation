@@ -75,7 +75,7 @@ class YokogawaPowerMeter:
             except Exception as exc:
                 last_err = exc
                 time.sleep(0.2)
-        raise ConnectionError(f"Power Meter GPIB query gagal ({cmd}): {last_err}")
+        raise ConnectionError(f"Power Meter GPIB query failed ({cmd}): {last_err}")
 
     def _write_with_retry(self, cmd: str) -> None:
         last_err = None
@@ -86,7 +86,7 @@ class YokogawaPowerMeter:
             except Exception as exc:
                 last_err = exc
                 time.sleep(0.2)
-        raise ConnectionError(f"Power Meter GPIB write gagal ({cmd}): {last_err}")
+        raise ConnectionError(f"Power Meter GPIB write failed ({cmd}): {last_err}")
 
     def measure_vip(self) -> Tuple[float, float, float]:
         if self.simulation:

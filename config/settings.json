@@ -12,7 +12,7 @@
     "model": "ESPEC SH-242",
     "gpib_address": "GPIB0::1::INSTR",
     "setpoint_c": 40.0,
-    "soak_time_min": 60,
+    "soak_time_min": 60.0,
     "arrival_tolerance_c": 2.0,
     "post_test_action": "OFF"
   },

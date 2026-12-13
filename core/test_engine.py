@@ -178,13 +178,13 @@ class SurfaceTempTestEngine:
         if self._pause_event.is_set():
             self._pause_event.clear()
             self._pause_reason = ""
-            self._log("CONTROL", "Ujian disambung semula oleh Tester (RESUME).")
+            self._log("CONTROL", "Test resumed by tester (RESUME).")
             self._set_status("TESTING (RESUMED)", "green")
             return False
         else:
             self._pause_event.set()
             self._pause_reason = "MANUAL"
-            self._log("CONTROL", "Ujian di-PAUSE oleh Tester (PSU kekal ON).", "WARNING")
+            self._log("CONTROL", "Test PAUSED by tester (PSU remains ON).", "WARNING")
             self._set_status("PAUSED (TESTER)", "orange")
             return True
 
@@ -192,7 +192,7 @@ class SurfaceTempTestEngine:
         if self._running and self._pause_event.is_set():
             self._pause_event.clear()
             self._pause_reason = ""
-            self._log("CONTROL", "Ujian disambung semula (RESUME).")
+            self._log("CONTROL", "Test resumed (RESUME).")
             self._set_status("TESTING (RESUMED)", "green")
 
     def emergency_stop(self) -> None:
@@ -201,7 +201,7 @@ class SurfaceTempTestEngine:
         self._pause_event.clear()
         if self.psu is not None:
             self.psu.output_off()
-        self._log("EMERGENCY", "EMERGENCY STOP (TESTER) diaktifkan — OUTP OFF dihantar serta-merta!", "ERROR")
+        self._log("EMERGENCY", "EMERGENCY STOP (TESTER) activated — OUTP OFF sent immediately!", "ERROR")
         self._set_status("EMERGENCY STOP (TESTER)", "red")
 
     def _sleep_interruptible(self, seconds: float) -> bool:
@@ -308,7 +308,7 @@ class SurfaceTempTestEngine:
             all_channels = [ambient_ch] + list(uut_labels.keys())
 
             if not uut_labels:
-                raise RuntimeError("Tiada saluran UUT aktif dikesan pada Datalogger!")
+                raise RuntimeError("No active UUT channels detected on the datalogger!")
 
             # Configure PSU safety limits
             self.psu.configure_limits(ovp_v=float(psu_cfg["ovp_v"]), ocp_a=float(psu_cfg["ocp_a"]))
@@ -334,17 +334,17 @@ class SurfaceTempTestEngine:
             # STEP 1: Pre-Test Initialization & TC Burnout Check
             # -------------------------------------------------
             self._set_status("INITIALIZING", "blue")
-            self._log("INIT", f"Memulakan ujian untuk Sample ID: {sample_id} | Tester: {tester_name}")
+            self._log("INIT", f"Starting test for Sample ID: {sample_id} | Tester: {tester_name}")
 
             init_temps = self.datalogger.read_channels(all_channels)
             ambient_init_c = init_temps.get(ambient_ch)
             if ambient_init_c is None:
-                raise RuntimeError(f"TC Burnout/Open dikesan pada saluran Ambient ({ambient_ch})!")
+                raise RuntimeError(f"TC Burnout/Open detected on Ambient channel ({ambient_ch})!")
             for ch in uut_labels:
                 if init_temps.get(ch) is None:
-                    raise RuntimeError(f"TC Burnout/Open dikesan pada saluran {ch} ({uut_labels[ch]})!")
+                    raise RuntimeError(f"TC Burnout/Open detected on channel {ch} ({uut_labels[ch]})!")
 
-            self._log("INIT", f"Suhu Ambient Awal (T_amb,init): {ambient_init_c:.2f} °C | TC Semua OK.")
+            self._log("INIT", f"Initial Ambient Temperature (T_amb,init): {ambient_init_c:.2f} °C | All TC OK.")
             self._emit("init_ambient", ambient_init_c)
 
             # -------------------------------------------------
@@ -357,7 +357,7 @@ class SurfaceTempTestEngine:
                 self._log(
                     "CHAMBER",
                     f"Chamber ON -> Setpoint {chamber_sp:.1f} °C. "
-                    f"Menunggu suhu masuk julat ±{arrival_tol:.1f} °C sebelum mula pemasa soak.",
+                    f"Waiting for temperature to enter the ±{arrival_tol:.1f} °C range before starting the soak timer.",
                 )
 
                 soak_started_at: Optional[float] = None
@@ -386,8 +386,8 @@ class SurfaceTempTestEngine:
                             self._set_status(f"CHAMBER SOAK ({soak_min:.0f}m)", "blue")
                             self._log(
                                 "CHAMBER",
-                                f"Suhu chamber capai {ch_t:.1f} °C (dalam ±{arrival_tol:.1f} °C). "
-                                f"Pemasa soak {soak_min:.0f} minit bermula.",
+                                f"Chamber temperature reached {ch_t:.1f} °C (within ±{arrival_tol:.1f} °C). "
+                                f"The {soak_min:.0f}-minute soak timer has started.",
                             )
                     else:
                         phase_name = "CHAMBER_SOAK"
@@ -554,7 +554,7 @@ class SurfaceTempTestEngine:
                         if in_comp:
                             note_str = f"PSU_COMPLIANCE: {comp_reason}"
                             if not compliance_logged_this_step:
-                                warn_msg = f"[WARNING] PSU Compliance Reached ({comp_reason}) — Ujian diteruskan (Pilihan A)."
+                                warn_msg = f"[WARNING] PSU Compliance Reached ({comp_reason}) — Test continues (Option A)."
                                 compliance_warnings.append(warn_msg)
                                 self._log("COMPLIANCE", warn_msg, "WARNING")
                                 compliance_logged_this_step = True
@@ -613,14 +613,14 @@ class SurfaceTempTestEngine:
                                     stable_since = elapsed
                                     self._log(
                                         "STABILITY",
-                                        f"Kadar suhu semua UUT <= ±{stab_rate_limit:.1f} °C/jam. "
-                                        f"Memulakan kiraan kestabilan {stab_hold_s/60.0:.0f} minit.",
+                                        f"All UUT temperature rates are <= ±{stab_rate_limit:.1f} °C/hour. "
+                                        f"Starting the {stab_hold_s/60.0:.0f}-minute stability count.",
                                     )
                                 elif (elapsed - stable_since) >= stab_hold_s:
                                     self._log(
                                         "STABILITY",
-                                        f"Step {step_idx}/{len(target_steps)} STABIL sepenuhnya "
-                                        f"(kekal <= ±{stab_rate_limit:.1f} °C/jam selama {stab_hold_s/60.0:.0f} minit).",
+                                        f"Step {step_idx}/{len(target_steps)} is fully STABLE "
+                                        f"(maintained <= ±{stab_rate_limit:.1f} °C/hour for {stab_hold_s/60.0:.0f} minutes).",
                                     )
                                     break
                             else:
@@ -630,7 +630,7 @@ class SurfaceTempTestEngine:
                             if step_elapsed >= max_timeout_s:
                                 self._log(
                                     "TIMEOUT",
-                                    f"Had masa maksimum ({max_timeout_s/60.0:.0f} minit) tercapai untuk Step {step_idx}.",
+                                    f"Maximum timeout ({max_timeout_s/60.0:.0f} minutes) reached for Step {step_idx}.",
                                     "WARNING",
                                 )
                                 if step_idx == len(target_steps):
@@ -651,7 +651,7 @@ class SurfaceTempTestEngine:
         except Exception as exc:
             self.termination_status = f"ABORTED - ERROR ({exc})"
             safety_events_log.append(f"[SYSTEM_ERROR] {exc}")
-            self._log("ERROR", f"Ralat sistem: {exc}", "ERROR")
+            self._log("ERROR", f"System error: {exc}", "ERROR")
             self._set_status("ERROR / ABORTED", "red")
             play_alarm("abort")
             self._emit("alert", {"severity": "ABORT", "code": "SYSTEM_ERROR", "message": str(exc)})
@@ -659,15 +659,15 @@ class SurfaceTempTestEngine:
             # Mandatory Safe Shutdown
             if self.psu is not None:
                 self.psu.output_off()
-                self._log("POWER", "PSU OUTP OFF dilaksanakan dengan selamat.")
+                self._log("POWER", "PSU OUTP OFF completed safely.")
 
             if use_chamber and self.chamber is not None and self.chamber.connected:
                 if self.termination_status.startswith("ABORTED") or self.termination_status.startswith("EMERGENCY"):
                     self.chamber.stop_chamber()
-                    self._log("CHAMBER", "Chamber dimatikan ke mod selamat (STANDBY).")
+                    self._log("CHAMBER", "Chamber switched to safe mode (STANDBY).")
                 else:
                     self.chamber.apply_post_test_action(post_action)
-                    self._log("CHAMBER", f"Tindakan pasca-ujian chamber dilaksanakan: {post_action}")
+                    self._log("CHAMBER", f"Chamber post-test action completed: {post_action}")
 
             self.guard.disable_keep_awake()
 
@@ -708,7 +708,7 @@ class SurfaceTempTestEngine:
                 summary.csv_path = str(csv_p)
                 summary.png_path = str(png_p)
                 summary.txt_path = str(txt_p)
-                self._log("REPORT", f"Laporan dijana: {Path(txt_p).name}, {Path(csv_p).name}, {Path(png_p).name}")
+                self._log("REPORT", f"Reports generated: {Path(txt_p).name}, {Path(csv_p).name}, {Path(png_p).name}")
 
             self.last_summary = summary
             self._running = False

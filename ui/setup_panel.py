@@ -368,7 +368,7 @@ class SetupPanel(ttk.Frame):
         dl = self.settings["datalogger"]
         amb = dl.get("ambient_channel", "CH01")
         uuts = dl.get("uut_channels", {})
-        uut_str = ", ".join(f"{k}({v})" for k, v in uuts.items()) if uuts else "Tiada"
+        uut_str = ", ".join(f"{k}({v})" for k, v in uuts.items()) if uuts else "None"
         return f"Ambient: {amb} | UUT: {uut_str}"
 
     def refresh_channel_summary(self) -> None:

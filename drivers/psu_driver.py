@@ -74,7 +74,7 @@ class KeysightPSU:
             except Exception as exc:
                 last_err = exc
                 time.sleep(0.2)
-        raise ConnectionError(f"PSU GPIB query gagal ({cmd}): {last_err}")
+        raise ConnectionError(f"PSU GPIB query failed ({cmd}): {last_err}")
 
     def _write_with_retry(self, cmd: str) -> None:
         last_err = None
@@ -85,7 +85,7 @@ class KeysightPSU:
             except Exception as exc:
                 last_err = exc
                 time.sleep(0.2)
-        raise ConnectionError(f"PSU GPIB write gagal ({cmd}): {last_err}")
+        raise ConnectionError(f"PSU GPIB write failed ({cmd}): {last_err}")
 
     def configure_limits(self, ovp_v: float, ocp_a: float) -> None:
         self.ovp_limit_v = float(ovp_v)
@@ -172,8 +172,8 @@ class KeysightPSU:
 
         if i_meas <= 1e-4:
             raise ValueError(
-                f"Arus Sense Pulse terlalu rendah ({i_meas:.5f} A pada {v_meas:.3f} V). "
-                "Semak sambungan wayar UUT (Open Circuit)."
+                f"Sense pulse current is too low ({i_meas:.5f} A at {v_meas:.3f} V). "
+                "Check the UUT wiring connection (open circuit)."
             )
 
         r_initial = round(v_meas / i_meas, 4)

@@ -69,7 +69,7 @@ class YokogawaDataloggerLAN:
                 last_err = exc
                 self.disconnect()
                 time.sleep(0.3)
-        raise ConnectionError(f"Datalogger LAN gagal selepas {self.retry_count}x cubaan: {last_err}")
+        raise ConnectionError(f"Datalogger LAN failed after {self.retry_count} attempts: {last_err}")
 
     @staticmethod
     def _parse_yokogawa_response(raw_text: str) -> Dict[str, Optional[float]]:

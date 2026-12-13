@@ -104,7 +104,7 @@ class SurfaceTempDashboardApp:
         self.monitor_panel = MonitoringPanel(main_pane, on_open_folder=self._open_report_folder)
         self.monitor_panel.pack(side="left", fill="both", expand=True)
 
-        self.monitor_panel.append_log("SYSTEM", "INIT", "Aplikasi Surface Temperature Test Automation v3.29 sedia.")
+        self.monitor_panel.append_log("SYSTEM", "INIT", "Surface Temperature Test Automation v3.29 application is ready.")
 
     def _make_timer_box(self, parent: tk.Widget, label: str, var: tk.StringVar, fg_color: str) -> tk.Frame:
         box = tk.Frame(parent, bg="#0F172A", padx=12, pady=4)
@@ -168,7 +168,7 @@ class SurfaceTempDashboardApp:
             self.lbl_status.configure(text=" STATUS: CONNECTED & VERIFIED ", bg="#2E7D32")
         elif evt == "connect_err":
             self.monitor_panel.append_log("CONNECT", "ERROR", payload, "ERROR")
-            messagebox.showerror("Ralat Sambungan", payload)
+            messagebox.showerror("Connection Error", payload)
         elif evt == "finished":
             summary: TestSummary = payload
             self.setup_panel.set_running_state(False)
@@ -182,7 +182,7 @@ class SurfaceTempDashboardApp:
             self.settings["simulation_mode"] = bool(self.sim_mode_var.get())
             self.settings_mgr.save()
         except ValueError as exc:
-            messagebox.showerror("Tetapan Tidak Sah", f"Sila semak nilai nombor tetapan: {exc}")
+            messagebox.showerror("Invalid Settings", f"Please check the numeric setting values: {exc}")
             return
 
         def _worker():
@@ -204,7 +204,7 @@ class SurfaceTempDashboardApp:
             self.settings["simulation_mode"] = bool(self.sim_mode_var.get())
             self.settings_mgr.save()
         except ValueError as exc:
-            messagebox.showerror("Tetapan Tidak Sah", f"Sila semak nilai nombor tetapan: {exc}")
+            messagebox.showerror("Invalid Settings", f"Please check the numeric setting values: {exc}")
             return
 
         dl = self.settings["datalogger"]
@@ -238,15 +238,15 @@ class SurfaceTempDashboardApp:
             else:
                 subprocess.Popen(["xdg-open", str(folder)])
         except Exception as exc:
-            messagebox.showinfo("Folder Laporan", f"Lokasi laporan:\n{folder}\n({exc})")
+            messagebox.showinfo("Report Folder", f"Report location:\n{folder}\n({exc})")
 
     def _on_close_window(self) -> None:
         """Window Close Protection (v3.26+): blocks accidental close while test is active."""
         if self.engine.is_running:
             confirm = messagebox.askyesno(
-                "Ujian Sedang Berjalan!",
-                "Ujian masih aktif dan PSU mungkin sedang ON!\n\n"
-                "Adakah anda pasti mahu menghantar EMERGENCY STOP (OUTP OFF) dan menutup program?",
+                "Test in Progress!",
+                "A test is active and the PSU may be ON!\n\n"
+                "Are you sure you want to send EMERGENCY STOP (OUTP OFF) and close the program?",
                 icon="warning",
             )
             if not confirm:

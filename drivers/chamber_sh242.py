@@ -60,7 +60,7 @@ class ChamberSH242:
             except Exception as exc:
                 last_err = exc
                 time.sleep(0.3)
-        raise ConnectionError(f"Chamber GPIB gagal selepas {self.retry_count}x cubaan: {last_err}")
+        raise ConnectionError(f"Chamber GPIB failed after {self.retry_count} attempts: {last_err}")
 
     def _write_with_retry(self, cmd: str) -> None:
         last_err = None
@@ -71,11 +71,11 @@ class ChamberSH242:
             except Exception as exc:
                 last_err = exc
                 time.sleep(0.3)
-        raise ConnectionError(f"Chamber GPIB write gagal ({cmd}): {last_err}")
+        raise ConnectionError(f"Chamber GPIB write failed ({cmd}): {last_err}")
 
     def set_temperature(self, setpoint_c: float) -> None:
         if not (-40.0 <= setpoint_c <= 150.0):
-            raise ValueError(f"Setpoint chamber luar julat selamat (-40 hingga 150 C): {setpoint_c}")
+            raise ValueError(f"Chamber setpoint outside safe range (-40 to 150 C): {setpoint_c}")
 
         if self.simulation:
             self.simulator.chamber_setpoint_c = float(setpoint_c)
@@ -116,8 +116,8 @@ class ChamberSH242:
         action_upper = action.strip().upper()
         if action_upper in ("OFF", "TURN OFF CHAMBER"):
             self.stop_chamber()
-        elif action_upper in ("ROOM_TEMP", "ROOM TEMP", "SUHU BILIK"):
+        elif action_upper in ("ROOM_TEMP", "ROOM TEMP", "ROOM TEMPERATURE"):
             self.set_temperature(25.0)
             self.start_chamber()
-        elif action_upper in ("HOLD", "KEKALKAN"):
+        elif action_upper in ("HOLD", "MAINTAIN"):
             pass

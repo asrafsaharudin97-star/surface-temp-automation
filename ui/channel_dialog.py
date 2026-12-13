@@ -40,7 +40,7 @@ class ChannelConfigDialog(tk.Toplevel):
         amb_cb.pack(side="left", padx=8)
         ttk.Label(
             top,
-            text="(Auto-Sense menetapkan saluran aktif pertama)",
+            text="(Auto-Sense assigns the first active channel)",
             foreground="#555555",
             font=("Segoe UI", 8),
         ).pack(side="left")
@@ -62,9 +62,9 @@ class ChannelConfigDialog(tk.Toplevel):
         canvas.pack(side="left", fill="both", expand=True)
         sb.pack(side="right", fill="y")
 
-        ttk.Label(inner, text="Aktif", font=("Segoe UI", 8, "bold")).grid(row=0, column=0, padx=4, pady=2)
-        ttk.Label(inner, text="Saluran", font=("Segoe UI", 8, "bold")).grid(row=0, column=1, padx=6, pady=2)
-        ttk.Label(inner, text="Label UUT (contoh: IC U1)", font=("Segoe UI", 8, "bold")).grid(
+        ttk.Label(inner, text="Active", font=("Segoe UI", 8, "bold")).grid(row=0, column=0, padx=4, pady=2)
+        ttk.Label(inner, text="Channel", font=("Segoe UI", 8, "bold")).grid(row=0, column=1, padx=6, pady=2)
+        ttk.Label(inner, text="UUT Label (example: IC U1)", font=("Segoe UI", 8, "bold")).grid(
             row=0, column=2, padx=6, pady=2, sticky="w"
         )
 
@@ -80,8 +80,8 @@ class ChannelConfigDialog(tk.Toplevel):
 
         btn_bar = ttk.Frame(self, padding=10)
         btn_bar.pack(fill="x")
-        ttk.Button(btn_bar, text="Batal", command=self.destroy).pack(side="right", padx=4)
-        ttk.Button(btn_bar, text="Simpan Saluran", command=self._save).pack(side="right", padx=4)
+        ttk.Button(btn_bar, text="Cancel", command=self.destroy).pack(side="right", padx=4)
+        ttk.Button(btn_bar, text="Save Channels", command=self._save).pack(side="right", padx=4)
 
     def _save(self) -> None:
         amb = self.amb_var.get().strip()
@@ -90,15 +90,15 @@ class ChannelConfigDialog(tk.Toplevel):
             if b_var.get():
                 if ch == amb:
                     messagebox.showwarning(
-                        "Konflik Saluran",
-                        f"{ch} sudah dipilih sebagai saluran Ambient. Sila pilih saluran lain.",
+                        "Channel Conflict",
+                        f"{ch} is already selected as the Ambient channel. Please select another channel.",
                         parent=self,
                     )
                     return
                 selected[ch] = l_var.get().strip() or ch
 
         if not selected:
-            messagebox.showwarning("Tiada UUT", "Sila pilih sekurang-kurangnya satu saluran UUT.", parent=self)
+            messagebox.showwarning("No UUT", "Please select at least one UUT channel.", parent=self)
             return
 
         self.on_save(amb, selected)
