@@ -20,6 +20,7 @@ class LabSimulator:
         self.noise_enabled = noise_enabled
         self.manual_step = manual_step
 
+        self.chamber_model: str = "ESPEC SH-242"
         self.chamber_enabled = False
         self.chamber_setpoint_c = 40.0
         self.chamber_temp_c = ambient_c

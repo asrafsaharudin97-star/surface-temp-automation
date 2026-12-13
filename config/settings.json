@@ -1,6 +1,6 @@
 {
   "version": "3.29",
-  "simulation_mode": true,
+  "simulation_mode": false,
   "report_dir": "reports",
   "metadata": {
     "sample_id": "",

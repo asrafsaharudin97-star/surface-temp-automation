@@ -16,3 +16,4 @@ Thumbs.db
 .DS_Store
 *.tmp
 *.bak
+test_bugfixes.py

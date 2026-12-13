@@ -6,6 +6,9 @@ from pathlib import Path
 from typing import Any, Dict, Optional
 
 
+SUPPORTED_CHAMBER_MODELS = ("ESPEC SH-242", "ESPEC PDL-3J")
+
+
 def get_app_root() -> Path:
     """Returns directory where executable or main.py resides (PyInstaller safe)."""
     if getattr(sys, "frozen", False):
@@ -63,6 +66,14 @@ def _deep_merge(base: Dict[str, Any], override: Dict[str, Any]) -> Dict[str, Any
         else:
             result[k] = copy.deepcopy(v)
     return result
+
+
+def sanitize_chamber_settings(settings: Dict[str, Any]) -> None:
+    ch_cfg = settings.setdefault("chamber", {})
+    model = str(ch_cfg.get("model", "ESPEC SH-242")).strip()
+    if model not in SUPPORTED_CHAMBER_MODELS:
+        model = "ESPEC SH-242"
+    ch_cfg["model"] = model
 
 
 def sanitize_channel_settings(settings: Dict[str, Any]) -> None:
@@ -157,11 +168,16 @@ def validate_settings(settings: Dict[str, Any]) -> list[str]:
         positive(target_key, "Target", tp_cfg)
 
     if ch_cfg.get("use_chamber", False):
+        chamber_model = str(ch_cfg.get("model", "ESPEC SH-242")).strip()
+        if chamber_model not in SUPPORTED_CHAMBER_MODELS:
+            errors.append("Unsupported chamber model. Allowed: ESPEC SH-242, ESPEC PDL-3J.")
         try:
             if float(tp_cfg.get("max_temp_cutoff_c", 0)) <= float(ch_cfg.get("setpoint_c", 0)):
                 errors.append("Max Temp must be greater than the chamber Setpoint.")
         except (TypeError, ValueError):
             errors.append("Max Temp must be greater than the chamber Setpoint.")
+    elif str(ch_cfg.get("model", "ESPEC SH-242")).strip() not in SUPPORTED_CHAMBER_MODELS:
+        errors.append("Unsupported chamber model. Allowed: ESPEC SH-242, ESPEC PDL-3J.")
 
     return errors
 
@@ -186,10 +202,12 @@ class SettingsManager:
                 self.data = copy.deepcopy(DEFAULT_SETTINGS)
         else:
             self.save()
+        sanitize_chamber_settings(self.data)
         sanitize_channel_settings(self.data)
         return self.data
 
     def save(self) -> None:
+        sanitize_chamber_settings(self.data)
         sanitize_channel_settings(self.data)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         tmp_path = self.path.with_suffix(".json.tmp")

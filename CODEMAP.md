@@ -41,7 +41,7 @@ surface-temp-automation/
                                     v
 +-------------------------------------------------------------------------+
 | Drivers Layer (drivers/)                                                |
-|  KeysightPSU | YokogawaDataloggerLAN | ChamberSH242 | YokogawaPowerMeter|
+|  KeysightPSU | YokogawaDataloggerLAN | ChamberSH242/PDL3J | PowerMeter  |
 |                         └── simulation=True ──> LabSimulator            |
 +-----------------------------------+-------------------------------------+
                                     | SampleRecord & TestSummary
@@ -68,6 +68,7 @@ surface-temp-automation/
 | **Drivers** | `drivers/psu_driver.py` | `KeysightPSU` (`connect`, `disconnect`, `configure_limits`, `set_voltage`, `output_on`, `output_off`, `measure_vip`, `is_in_compliance`, `run_sense_pulse`) | Keysight PSU control, OVP/OCP setup, V/I/P readout & sense pulse |
 | **Drivers** | `drivers/datalogger_lan.py` | `YokogawaDataloggerLAN` (`connect`, `disconnect`, `_send_query`, `_parse_yokogawa_response`, `read_channels`, `auto_sense_channels`) | LAN TCP driver (port 34318) for channel reading & TC auto-sensing |
 | **Drivers** | `drivers/chamber_sh242.py` | `ChamberSH242` (`connect`, `disconnect`, `set_temperature`, `start_chamber`, `stop_chamber`, `read_temperature`, `is_within_tolerance`, `apply_post_test_action`) | ESPEC SH-242 chamber temperature control, soak tolerance & post-test action |
+| **Drivers** | `drivers/chamber_pdl3j.py` | `ChamberPDL3J` (`connect`, `disconnect`, `set_temperature`, `start_chamber`, `start_constant_mode`, `stop_chamber`, `read_temperature`, `is_within_tolerance`, `apply_post_test_action`) | ESPEC PDL-3J chamber temperature control (dual-model selection: `ESPEC SH-242`, `ESPEC PDL-3J`) |
 | **Drivers** | `drivers/power_meter.py` | `YokogawaPowerMeter` (`connect`, `disconnect`, `measure_vip`) | Precision V/I/P measurements via Yokogawa power meter |
 | **Drivers** | `drivers/simulator.py` | `LabSimulator` (`reset`, `step_physics`, `get_current_resistance`, `get_electrical_readout`, `get_channel_temp`) | Thermal & electrical physics simulation plus fault injection |
 | **Reporting** | `reporting/exporter.py` | `ReportExporter` (`open_csv_stream`, `append_sample`, `close_csv_stream`, `generate_png_graph`, `build_txt_report_text`, `finalize_reports`), `sanitize_filename()`, `format_hms()` | Streams sample CSV and generates PNG temperature/power plot & TXT summary |

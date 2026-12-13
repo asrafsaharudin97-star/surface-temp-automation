@@ -3,7 +3,7 @@ import threading
 import time
 from collections import deque
 from pathlib import Path
-from typing import Any, Callable, Deque, Dict, List, Optional, Tuple
+from typing import Any, Callable, Deque, Dict, List, Optional, Tuple, Union
 
 from config.settings_manager import sanitize_channel_settings, validate_settings
 from core.cp_controller import CPController
@@ -11,7 +11,7 @@ from core.cv_controller import CVController
 from core.models import SafetyEvent, SampleRecord, TestSummary
 from core.safety_monitor import SafetyMonitor
 from core.system_guard import SystemGuard, play_alarm
-from drivers.chamber_sh242 import ChamberSH242
+from drivers import ChamberPDL3J, ChamberSH242, create_chamber_driver
 from drivers.datalogger_lan import YokogawaDataloggerLAN
 from drivers.power_meter import YokogawaPowerMeter
 from drivers.psu_driver import KeysightPSU
@@ -49,7 +49,7 @@ class SurfaceTempTestEngine:
             self.sim.manual_step = True
         self.guard = SystemGuard()
 
-        self.chamber: Optional[ChamberSH242] = None
+        self.chamber: Optional[Union[ChamberSH242, ChamberPDL3J]] = None
         self.psu: Optional[KeysightPSU] = None
         self.datalogger: Optional[YokogawaDataloggerLAN] = None
         self.power_meter: Optional[YokogawaPowerMeter] = None
@@ -95,7 +95,10 @@ class SurfaceTempTestEngine:
         retry = int(self.settings["test_params"].get("comm_retry_count", 3))
 
         ch_cfg = self.settings["chamber"]
-        self.chamber = ChamberSH242(
+        chamber_model = ch_cfg.get("model", "ESPEC SH-242")
+        self.sim.chamber_model = chamber_model
+        self.chamber = create_chamber_driver(
+            model=chamber_model,
             gpib_address=ch_cfg["gpib_address"],
             simulation=sim_mode,
             simulator=self.sim,
@@ -432,12 +435,13 @@ class SurfaceTempTestEngine:
             # STEP 2: Optional Chamber Soak (Arrival Tolerance ±2.0 C)
             # -------------------------------------------------
             if use_chamber and soak_min > 0:
+                chamber_model = ch_cfg.get("model", "ESPEC SH-242")
                 self._set_status("CHAMBER RAMPING", "blue")
                 self.chamber.set_temperature(chamber_sp)
                 self.chamber.start_chamber()
                 self._log(
                     "CHAMBER",
-                    f"Chamber ON -> Setpoint {chamber_sp:.1f} °C. "
+                    f"Chamber ({chamber_model}) ON -> Setpoint {chamber_sp:.1f} °C. "
                     f"Waiting for temperature to enter the ±{arrival_tol:.1f} °C range before starting the soak timer.",
                 )
 
@@ -503,9 +507,10 @@ class SurfaceTempTestEngine:
                 else:
                     pass
             elif use_chamber:
+                chamber_model = ch_cfg.get("model", "ESPEC SH-242")
                 self.chamber.set_temperature(chamber_sp)
                 self.chamber.start_chamber()
-                self._log("CHAMBER", f"Chamber ON pada {chamber_sp:.1f} °C (Soak Time = 0 min, teruskan).")
+                self._log("CHAMBER", f"Chamber ({chamber_model}) ON pada {chamber_sp:.1f} °C (Soak Time = 0 min, teruskan).")
 
             # Abort/Emergency gate before Sense Pulse
             if self._emergency_stop_event.is_set():

@@ -6,7 +6,7 @@ import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from config.settings_manager import sanitize_channel_settings, validate_settings
+from config.settings_manager import SUPPORTED_CHAMBER_MODELS, sanitize_channel_settings, validate_settings
 from drivers.datalogger_lan import YokogawaDataloggerLAN
 from drivers.power_meter import YokogawaPowerMeter
 from drivers.psu_driver import KeysightPSU
@@ -62,6 +62,7 @@ class SetupPanel(ttk.Frame):
         self.notes_var = tk.StringVar(value=meta.get("notes", ""))
 
         self.use_chamber_var = tk.BooleanVar(value=ch.get("use_chamber", True))
+        self.chamber_model_var = tk.StringVar(value=ch.get("model", "ESPEC SH-242"))
         self.chamber_gpib_var = tk.StringVar(value=ch.get("gpib_address", "GPIB0::1::INSTR"))
         self.chamber_sp_var = tk.StringVar(value=str(ch.get("setpoint_c", 40.0)))
         self.chamber_soak_var = tk.StringVar(value=str(ch.get("soak_time_min", 60)))
@@ -157,16 +158,24 @@ class SetupPanel(ttk.Frame):
         self.chk_chamber = self._register(
             ttk.Checkbutton(
                 r_ch1,
-                text="Use Chamber (ESPEC SH-242)",
+                text="Chamber:",
                 variable=self.use_chamber_var,
                 command=self._update_chamber_state,
             )
         )
-        self.chk_chamber.pack(side="left", padx=(0, 4))
+        self.chk_chamber.pack(side="left")
+        self.cb_ch_model = self._register(
+            SafeCombobox(r_ch1, textvariable=self.chamber_model_var, values=SUPPORTED_CHAMBER_MODELS, width=15)
+        )
+        self.cb_ch_model.pack(side="left", padx=3)
+        ToolTip(
+            self.cb_ch_model,
+            "Select the environmental chamber model (ESPEC SH-242 or ESPEC PDL-3J).",
+        )
         self.ent_ch_gpib = self._register(
             ttk.Combobox(r_ch1, textvariable=self.chamber_gpib_var, width=18, state="normal")
         )
-        self.ent_ch_gpib.pack(side="left")
+        self.ent_ch_gpib.pack(side="left", padx=2)
 
         r_ch2 = ttk.Frame(eq_lf)
         r_ch2.pack(fill="x", pady=2)
@@ -673,6 +682,7 @@ class SetupPanel(ttk.Frame):
     def _update_chamber_state(self) -> None:
         st = "normal" if self.use_chamber_var.get() else "disabled"
         cb_st = "readonly" if self.use_chamber_var.get() else "disabled"
+        self.cb_ch_model.configure(state=cb_st)
         self.ent_ch_gpib.configure(state=st)
         self.ent_ch_sp.configure(state=st)
         self.ent_ch_soak.configure(state=st)
@@ -726,6 +736,7 @@ class SetupPanel(ttk.Frame):
         s["metadata"]["notes"] = self.notes_var.get().strip()
 
         s["chamber"]["use_chamber"] = bool(self.use_chamber_var.get())
+        s["chamber"]["model"] = self.chamber_model_var.get().strip()
         s["chamber"]["gpib_address"] = self.chamber_gpib_var.get().strip()
         s["chamber"]["setpoint_c"] = float(self.chamber_sp_var.get())
         s["chamber"]["soak_time_min"] = max(0.0, float(self.chamber_soak_var.get()))
