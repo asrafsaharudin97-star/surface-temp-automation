@@ -129,8 +129,23 @@ class SurfaceTempTestEngine:
             retry_count=retry,
         )
 
+    def disconnect_all(self) -> None:
+        """Closes all driver handles so the next connect uses the latest settings."""
+        for drv in (self.chamber, self.psu, self.datalogger, self.power_meter):
+            if drv is None:
+                continue
+            try:
+                drv.disconnect()
+            except Exception:
+                pass
+            try:
+                drv.connected = False
+            except Exception:
+                pass
+
     def connect_and_verify(self) -> Dict[str, Any]:
         """Connects enabled instruments and runs Datalogger Auto-Sense Channel."""
+        self.disconnect_all()
         self.build_drivers()
         info: Dict[str, Any] = {}
 
@@ -492,15 +507,22 @@ class SurfaceTempTestEngine:
                     stable_since: Optional[float] = None
                     compliance_logged_this_step = False
                     was_paused_prev = False
+                    paused_accum_s = 0.0
+                    pause_started_at: Optional[float] = None
 
                     while not self._emergency_stop_event.is_set():
                         elapsed = get_elapsed()
                         step_elapsed = elapsed - step_start_elapsed
                         currently_paused = self._pause_event.is_set()
 
+                        if currently_paused and pause_started_at is None:
+                            pause_started_at = elapsed
                         if was_paused_prev and not currently_paused:
                             safety.clear_history_after_resume()
                             stable_since = None  # Reset stability hold after reattaching TC
+                        if not currently_paused and pause_started_at is not None:
+                            paused_accum_s += elapsed - pause_started_at
+                            pause_started_at = None
                         was_paused_prev = currently_paused
 
                         ch_t = self.chamber.read_temperature() if use_chamber else None
@@ -532,6 +554,8 @@ class SurfaceTempTestEngine:
                                 self._pause_event.set()
                                 self._pause_reason = evt.code
                                 currently_paused = True
+                                if pause_started_at is None:
+                                    pause_started_at = elapsed
                                 safety_events_log.append(f"[{evt.code}] {evt.message}")
                                 self._log("SAFETY", evt.message, "WARNING")
                                 self._set_status("PAUSED - TC DETACHED (PSU ON)", "orange")
@@ -627,7 +651,8 @@ class SurfaceTempTestEngine:
                                 stable_since = None
 
                             # Max Timeout check (3 hours per phase)
-                            if step_elapsed >= max_timeout_s:
+                            active_step_s = step_elapsed - paused_accum_s
+                            if active_step_s >= max_timeout_s:
                                 self._log(
                                     "TIMEOUT",
                                     f"Maximum timeout ({max_timeout_s/60.0:.0f} minutes) reached for Step {step_idx}.",

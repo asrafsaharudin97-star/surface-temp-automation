@@ -37,14 +37,14 @@
     }
   },
   "power_meter": {
-    "use_power_meter": false,
+    "use_power_meter": true,
     "model": "Yokogawa WT310E",
     "gpib_address": "GPIB0::3::INSTR"
   },
   "test_params": {
-    "power_mode": "CP",
+    "power_mode": "CV",
     "target_power_w": 12.5,
-    "target_voltage_v": 10.0,
+    "target_voltage_v": 12.5,
     "multi_step_enabled": false,
     "steps": [
       5.0,

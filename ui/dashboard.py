@@ -6,7 +6,7 @@ import threading
 import tkinter as tk
 from pathlib import Path
 from tkinter import messagebox, ttk
-from typing import Any, Tuple
+from typing import Any, Optional, Tuple
 
 from config.settings_manager import SettingsManager
 from core.models import TestSummary
@@ -35,6 +35,8 @@ class SurfaceTempDashboardApp:
             on_event=self._enqueue_engine_event,
         )
 
+        self._connected_signature: Optional[str] = None
+        self._connect_btn_text = ""
         self.sim_mode_var = tk.BooleanVar(value=bool(self.settings.get("simulation_mode", True)))
         self.total_timer_var = tk.StringVar(value="00:00:00")
         self.phase_timer_var = tk.StringVar(value="00:00:00")
@@ -115,6 +117,21 @@ class SurfaceTempDashboardApp:
     def _on_sim_toggle(self) -> None:
         self.settings["simulation_mode"] = bool(self.sim_mode_var.get())
         self._save_settings()
+        if not self.engine.is_running:
+            self.engine.disconnect_all()
+            self._connected_signature = None
+
+    def _connection_signature(self) -> str:
+        """Snapshot of settings that affect hardware connections."""
+        s = self.settings
+        return repr((
+            bool(s.get("simulation_mode", True)),
+            (s["chamber"].get("use_chamber"), s["chamber"].get("gpib_address")),
+            (s["psu"].get("model"), s["psu"].get("gpib_address"), s["psu"].get("channel")),
+            (s["datalogger"].get("model"), s["datalogger"].get("ip_address"), s["datalogger"].get("port")),
+            (s["power_meter"].get("use_power_meter"), s["power_meter"].get("model"), s["power_meter"].get("gpib_address")),
+            s["test_params"].get("comm_retry_count"),
+        ))
 
     def _save_settings(self) -> None:
         try:
@@ -162,11 +179,14 @@ class SurfaceTempDashboardApp:
             elif payload["severity"] == "PAUSE":
                 messagebox.showwarning(f"AUTO-PAUSE ({payload['code']})", payload["message"])
         elif evt == "connect_done":
+            self.setup_panel.btn_connect.configure(state="normal", text=self._connect_btn_text)
             self.setup_panel.refresh_channel_summary()
             self._save_settings()
             self.monitor_panel.append_log("CONNECT", "OK", payload)
             self.lbl_status.configure(text=" STATUS: CONNECTED & VERIFIED ", bg="#2E7D32")
         elif evt == "connect_err":
+            self.setup_panel.btn_connect.configure(state="normal", text=self._connect_btn_text)
+            self._connected_signature = None
             self.monitor_panel.append_log("CONNECT", "ERROR", payload, "ERROR")
             messagebox.showerror("Connection Error", payload)
         elif evt == "finished":
@@ -184,6 +204,13 @@ class SurfaceTempDashboardApp:
         except ValueError as exc:
             messagebox.showerror("Invalid Settings", f"Please check the numeric setting values: {exc}")
             return
+
+        btn = self.setup_panel.btn_connect
+        if str(btn.cget("state")) == "disabled":
+            return
+        self._connect_btn_text = btn.cget("text")
+        btn.configure(state="disabled", text="Connecting...")
+        self._connected_signature = self._connection_signature()
 
         def _worker():
             try:
@@ -207,8 +234,33 @@ class SurfaceTempDashboardApp:
             messagebox.showerror("Invalid Settings", f"Please check the numeric setting values: {exc}")
             return
 
-        dl = self.settings["datalogger"]
+        tp = self.settings["test_params"]
+        psu = self.settings["psu"]
         ch = self.settings["chamber"]
+        tgt_key = "target_power_w" if tp.get("power_mode", "CP") == "CP" else "target_voltage_v"
+        errors = []
+        if float(psu["ovp_v"]) <= 0:
+            errors.append("OVP must be > 0.")
+        if float(psu["ocp_a"]) <= 0:
+            errors.append("OCP must be > 0.")
+        if float(tp[tgt_key]) <= 0:
+            errors.append("Target must be > 0.")
+        if tp.get("multi_step_enabled") and any(float(x) <= 0 for x in tp.get("steps", [])):
+            errors.append("All multi-step targets must be > 0.")
+        if ch["use_chamber"] and float(tp["max_temp_cutoff_c"]) <= float(ch["setpoint_c"]):
+            errors.append("Max Temp must be greater than the chamber Setpoint.")
+        if errors:
+            messagebox.showerror("Invalid Settings", "\n".join(errors))
+            return
+
+        if str(self.setup_panel.btn_connect.cget("state")) == "disabled" and not self.engine.is_running:
+            messagebox.showwarning("Connecting", "Please wait for the connection to finish.")
+            return
+        if self._connected_signature != self._connection_signature():
+            # Settings changed since last connect: force a fresh reconnect on START
+            self.engine.disconnect_all()
+
+        dl = self.settings["datalogger"]
         self.monitor_panel.reset_for_new_test(
             ambient_ch=dl["ambient_channel"],
             uut_labels=dl["uut_channels"],

@@ -56,15 +56,20 @@ class YokogawaDataloggerLAN:
                 if self._sock is None:
                     self.connect()
                 self._sock.sendall((cmd.strip() + "\r\n").encode("ascii"))
-                chunks = []
+                buf = b""
                 while True:
-                    data = self._sock.recv(4096)
+                    try:
+                        data = self._sock.recv(4096)
+                    except socket.timeout:
+                        if not buf:
+                            raise
+                        break
                     if not data:
                         break
-                    chunks.append(data)
-                    if b"EN\r\n" in data or data.endswith(b"\r\n"):
+                    buf += data
+                    if b"EN\r\n" in buf:
                         break
-                return b"".join(chunks).decode("ascii", errors="ignore")
+                return buf.decode("ascii", errors="ignore")
             except Exception as exc:
                 last_err = exc
                 self.disconnect()

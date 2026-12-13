@@ -406,6 +406,17 @@ class SetupPanel(ttk.Frame):
 
     def _update_power_mode_ui(self) -> None:
         mode = self.power_mode_var.get()
+        prev_mode = getattr(self, "_last_power_mode", None)
+        if prev_mode is not None and prev_mode != mode:
+            tp = self.settings["test_params"]
+            prev_key = "target_power_w" if prev_mode == "CP" else "target_voltage_v"
+            try:
+                tp[prev_key] = float(self.target_val_var.get())
+            except ValueError:
+                pass
+            new_key = "target_power_w" if mode == "CP" else "target_voltage_v"
+            self.target_val_var.set(str(tp.get(new_key, "")))
+        self._last_power_mode = mode
         self.lbl_target.configure(text="Target Power (W):" if mode == "CP" else "Target Voltage (V):")
         self.ent_steps.configure(state="normal" if self.multi_step_var.get() else "disabled")
 
