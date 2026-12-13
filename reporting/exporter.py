@@ -136,17 +136,31 @@ class ReportExporter:
         colors = ["#D62728", "#FF7F0E", "#2CA02C", "#1F77B4", "#9467BD", "#8C564B"]
 
         if times_min:
-            for idx, ch in enumerate(self.uut_keys):
-                lbl = f"{ch} ({self.uut_labels[ch]})"
-                ax.plot(times_min, uut_series[ch], label=lbl, color=colors[idx % len(colors)], linewidth=2.0)
-
             ax.plot(
                 times_min,
                 amb_series,
-                label=f"{self.ambient_channel} (Ambient)",
+                label="CH01 (Ambient)",
                 color="#7F8C8D",
                 linewidth=1.6,
+                zorder=2,
             )
+
+            sorted_uut_keys = sorted(
+                self.uut_keys,
+                key=lambda ch: int(ch[2:])
+                if ch.upper().startswith("CH") and ch[2:].isdigit()
+                else 999,
+            )
+            for idx, ch in enumerate(sorted_uut_keys):
+                lbl = f"{ch} ({self.uut_labels[ch]})"
+                ax.plot(
+                    times_min,
+                    uut_series[ch],
+                    label=lbl,
+                    color=colors[idx % len(colors)],
+                    linewidth=2.0,
+                    zorder=3,
+                )
 
             if summary.chamber_used:
                 ax.axhline(

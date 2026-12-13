@@ -201,11 +201,7 @@ class SurfaceTempTestEngine:
                     device_status["datalogger"] = {"ok": False, "label": "Datalogger", "error": err_msg}
             else:
                 dl_cfg["ambient_channel"] = "CH01"
-                dl_cfg["uut_channels"] = {
-                    ch: label
-                    for ch, label in dl_cfg.get("uut_channels", {}).items()
-                    if ch.upper() != "CH01"
-                }
+                dl_cfg["uut_channels"] = dict(dl_cfg.get("uut_channels", {}))
                 configured_channels = ["CH01"] + list(dl_cfg["uut_channels"].keys())
                 readings = self.datalogger.read_channels(configured_channels)
                 warnings = []
@@ -363,8 +359,11 @@ class SurfaceTempTestEngine:
                 self.connect_and_verify()
 
             # Re-read channels in case Auto-Sense updated them
-            ambient_ch = self.settings["datalogger"]["ambient_channel"]
+            self.settings["datalogger"]["ambient_channel"] = "CH01"
+            ambient_ch = "CH01"
             uut_labels = dict(self.settings["datalogger"]["uut_channels"])
+            if any(str(ch).upper() == "CH01" for ch in uut_labels):
+                raise RuntimeError("Invalid channel configuration: CH01 is reserved for Ambient and cannot be a UUT!")
             all_channels = [ambient_ch] + list(uut_labels.keys())
 
             if not uut_labels:

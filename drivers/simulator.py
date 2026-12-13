@@ -32,16 +32,12 @@ class LabSimulator:
         self.r_cold_ohm = r_initial_ohm
         self.temp_coeff_alpha = 0.0012  # ~+0.12% / C
 
-        self.active_channels: List[str] = ["CH01", "CH02", "CH03", "CH04"]
+        self.active_channels: List[str] = ["CH01", "CH02"]
         self.uut_temps_c: Dict[str, float] = {
             "CH02": ambient_c,
-            "CH03": ambient_c,
-            "CH04": ambient_c,
         }
         self._rth_map: Dict[str, float] = {
             "CH02": 3.0,   # Hot spot (~37.5 C rise at 12.5 W)
-            "CH03": 2.6,
-            "CH04": 2.2,
         }
         self._last_update = time.monotonic()
 
@@ -84,6 +80,11 @@ class LabSimulator:
 
         # 3. UUT thermal response (realistic tau ~ 540s -> smooth, gradual heating)
         tau_uut = 540.0
+        for index, ch in enumerate([ch for ch in self.active_channels if ch != "CH01"], start=2):
+            if ch not in self.uut_temps_c:
+                self.uut_temps_c[ch] = self.chamber_temp_c
+            if ch not in self._rth_map:
+                self._rth_map[ch] = max(1.0, 3.4 - (index * 0.2))
         for ch, rth in self._rth_map.items():
             if self.fault_mode == "no_temp_rise" and ch == "CH02":
                 target_t = self.chamber_temp_c + 0.5

@@ -63,6 +63,25 @@ class TestSurfaceTempAutomationV329(unittest.TestCase):
         self.assertEqual(s["datalogger"]["ambient_channel"], "CH01")
         self.assertEqual(s["datalogger"]["uut_channels"], {"CH03": "Custom C", "CH04": "Custom D"})
 
+    def test_default_simulator_and_invalid_channel_guard(self):
+        sim = LabSimulator(noise_enabled=False)
+        self.assertEqual(sim.active_channels, ["CH01", "CH02"])
+        self.assertEqual(list(sim.uut_temps_c.keys()), ["CH02"])
+
+        s = make_settings(
+            chamber={"use_chamber": False},
+            datalogger={
+                "auto_sense_channels": False,
+                "ambient_channel": "CH01",
+                "uut_channels": {"CH01": "Ambient", "CH02": "UUT 1"},
+            },
+        )
+        engine = SurfaceTempTestEngine(s, self.report_dir, simulator=sim, fast_mode=True)
+        summary = engine.run_blocking()
+
+        self.assertIn("CH01", summary.termination_status)
+        self.assertFalse(engine.psu.is_output_on)
+
     def test_02_normal_cp_sequence_and_excel_free_reports(self):
         s = make_settings()
         sim = LabSimulator(r_initial_ohm=10.0, ambient_c=25.0, noise_enabled=False)

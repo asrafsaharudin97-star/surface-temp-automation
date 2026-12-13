@@ -35,9 +35,7 @@ DEFAULT_SETTINGS: Dict[str, Any] = {   'version': '3.29',
                       'auto_sense_channels': True,
                       'scan_max_channels': 20,
                       'ambient_channel': 'CH01',
-                      'uut_channels': {   'CH02': 'UUT 1',
-                                          'CH03': 'UUT 2',
-                                          'CH04': 'UUT 3'}},
+                      'uut_channels': {'CH02': 'UUT 1'}},
     'power_meter': {   'use_power_meter': False,
                        'model': 'Yokogawa WT310E',
                        'gpib_address': 'GPIB0::3::INSTR'},
@@ -67,6 +65,20 @@ def _deep_merge(base: Dict[str, Any], override: Dict[str, Any]) -> Dict[str, Any
     return result
 
 
+def _sanitize_channel_settings(settings: Dict[str, Any]) -> None:
+    dl_cfg = settings.setdefault("datalogger", {})
+    dl_cfg["ambient_channel"] = "CH01"
+    uut_channels = dl_cfg.get("uut_channels")
+    if not isinstance(uut_channels, dict):
+        uut_channels = {}
+    cleaned = {
+        str(ch).upper(): str(label).strip()
+        for ch, label in uut_channels.items()
+        if str(ch).upper() != "CH01" and str(label).strip()
+    }
+    dl_cfg["uut_channels"] = cleaned or {"CH02": "UUT 1"}
+
+
 class SettingsManager:
     """Loads and atomically overwrites config/settings.json (~3 KB constant size)."""
 
@@ -87,9 +99,11 @@ class SettingsManager:
                 self.data = copy.deepcopy(DEFAULT_SETTINGS)
         else:
             self.save()
+        _sanitize_channel_settings(self.data)
         return self.data
 
     def save(self) -> None:
+        _sanitize_channel_settings(self.data)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         tmp_path = self.path.with_suffix(".json.tmp")
         tmp_path.write_text(json.dumps(self.data, indent=2) + "\n", encoding="utf-8")

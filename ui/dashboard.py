@@ -7,7 +7,7 @@ import time
 import tkinter as tk
 from pathlib import Path
 from tkinter import messagebox, ttk
-from typing import Any, Optional, Tuple, Union
+from typing import Any, Optional, Union
 
 from config.settings_manager import SettingsManager
 from core.models import TestSummary

@@ -162,17 +162,32 @@ class SetupPanel(ttk.Frame):
 
         r_ch2 = ttk.Frame(eq_lf)
         r_ch2.pack(fill="x", pady=2)
-        ttk.Label(r_ch2, text="Setpoint (°C):").pack(side="left")
+        setpoint_label = ttk.Label(r_ch2, text="Setpoint (°C):")
+        setpoint_label.grid(row=0, column=0, sticky="w")
         self.ent_ch_sp = self._register(ttk.Entry(r_ch2, textvariable=self.chamber_sp_var, width=7))
-        self.ent_ch_sp.pack(side="left", padx=(3, 8))
-        ttk.Label(r_ch2, text="Soak (min):").pack(side="left")
+        self.ent_ch_sp.grid(row=0, column=1, sticky="ew", padx=(3, 8))
+        soak_label = ttk.Label(r_ch2, text="Soak (min):")
+        soak_label.grid(row=0, column=2, sticky="w")
         self.ent_ch_soak = self._register(ttk.Entry(r_ch2, textvariable=self.chamber_soak_var, width=6))
-        self.ent_ch_soak.pack(side="left", padx=(3, 8))
-        ttk.Label(r_ch2, text="Post:").pack(side="left")
+        self.ent_ch_soak.grid(row=0, column=3, sticky="ew", padx=(3, 8))
+        post_label = ttk.Label(r_ch2, text="Post:")
+        post_label.grid(row=0, column=4, sticky="w")
         self.cb_ch_post = self._register(
             SafeCombobox(r_ch2, textvariable=self.chamber_post_var, values=("OFF", "HOLD", "ROOM_TEMP"), width=10)
         )
-        self.cb_ch_post.pack(side="left", padx=3)
+        self.cb_ch_post.grid(row=0, column=5, sticky="ew", padx=3)
+        setpoint_text = "Target chamber temperature (°C) to reach and maintain before starting the test (soak begins within ±2.0 °C)."
+        soak_text = "Duration (minutes) to hold the UUT at the chamber setpoint for thermal stabilization before applying the Sense Pulse."
+        post_text = "Chamber action after test completion or abort: OFF (turn off), HOLD (maintain setpoint), or ROOM_TEMP (cool to 25 °C)."
+        ToolTip(setpoint_label, setpoint_text)
+        ToolTip(self.ent_ch_sp, setpoint_text)
+        ToolTip(soak_label, soak_text)
+        ToolTip(self.ent_ch_soak, soak_text)
+        ToolTip(post_label, post_text)
+        ToolTip(self.cb_ch_post, post_text)
+        r_ch2.columnconfigure(1, weight=1)
+        r_ch2.columnconfigure(3, weight=1)
+        r_ch2.columnconfigure(5, weight=1)
 
         # PSU row
         r_psu = ttk.Frame(eq_lf)
@@ -207,18 +222,18 @@ class SetupPanel(ttk.Frame):
         # Auto-Sense & Configure Channels
         r_tc = ttk.Frame(eq_lf)
         r_tc.pack(fill="x", pady=2)
-        self.btn_cfg_ch = self._register(
-            ttk.Button(r_tc, text="Configure Channels...", command=self._open_channel_dialog)
-        )
-        self.btn_cfg_ch.pack(side="right")
-        ToolTip(self.btn_cfg_ch, "Assign and label UUT thermocouple channels (CH01 locked as Ambient).")
-
+        r_tc.columnconfigure(0, weight=1)
         ttk.Label(
-            eq_lf,
+            r_tc,
             textvariable=self.channel_summary_var,
             foreground="#1E40AF",
             font=("Segoe UI", 8),
-        ).pack(anchor="w", pady=(1, 3))
+        ).grid(row=0, column=0, sticky="w")
+        self.btn_cfg_ch = self._register(
+            ttk.Button(r_tc, text="Configure Channels...", command=self._open_channel_dialog)
+        )
+        self.btn_cfg_ch.grid(row=0, column=1, sticky="e", padx=(6, 0))
+        ToolTip(self.btn_cfg_ch, "Assign and label UUT thermocouple channels (CH01 locked as Ambient).")
 
         # Power Meter row
         r_pm = ttk.Frame(eq_lf)
@@ -229,7 +244,7 @@ class SetupPanel(ttk.Frame):
             )
         ).pack(side="left")
         self.cb_pm_model = self._register(
-            SafeCombobox(r_pm, textvariable=self.pm_model_var, values=YokogawaPowerMeter.SUPPORTED_MODELS, width=16)
+            SafeCombobox(r_pm, textvariable=self.pm_model_var, values=YokogawaPowerMeter.SUPPORTED_MODELS, width=20)
         )
         self.cb_pm_model.pack(side="left", padx=3)
         self.ent_pm_gpib = self._register(ttk.Entry(r_pm, textvariable=self.pm_gpib_var, width=14))
@@ -257,14 +272,17 @@ class SetupPanel(ttk.Frame):
         status_strip = tk.Frame(eq_lf)
         status_strip.pack(fill="x", pady=(2, 0))
         self._conn_badges: Dict[str, Tuple[str, tk.Label]] = {}
-        for key, label in (
-            ("chamber", "Chamber"),
-            ("psu", "PSU"),
-            ("datalogger", "Datalogger"),
-            ("power_meter", "Power Meter"),
+        for key, label, row, column in (
+            ("chamber", "Chamber", 0, 0),
+            ("psu", "PSU", 0, 1),
+            ("datalogger", "Datalogger", 1, 0),
+            ("power_meter", "Power Meter", 1, 1),
         ):
-            lbl = tk.Label(status_strip, text=f"● {label}: --", fg="#64748B", font=("Segoe UI", 8, "bold"))
+            lbl = tk.Label(status_strip, text=f"● {label}: --", fg="#64748B", font=("Segoe UI", 8, "bold"), anchor="w")
+            lbl.grid(row=row, column=column, sticky="ew", padx=(0, 8), pady=1)
             self._conn_badges[key] = (label, lbl)
+        status_strip.columnconfigure(0, weight=1)
+        status_strip.columnconfigure(1, weight=1)
         self.update_connection_indicators(None)
 
         # ---- 2. POWER MODE & STEP SEQUENCE ----
@@ -307,7 +325,11 @@ class SetupPanel(ttk.Frame):
         r_tgt.pack(fill="x", pady=2)
         self.lbl_target = ttk.Label(r_tgt, text="Target Power (W):")
         self.lbl_target.pack(side="left")
-        self._register(ttk.Entry(r_tgt, textvariable=self.target_val_var, width=10)).pack(side="left", padx=6)
+        self.ent_target = self._register(ttk.Entry(r_tgt, textvariable=self.target_val_var, width=10))
+        self.ent_target.pack(side="left", padx=6)
+        target_text = "Target voltage (V) in Constant Voltage mode or target power (W) in Constant Power mode applied to the UUT during single-stage testing."
+        ToolTip(self.lbl_target, target_text)
+        ToolTip(self.ent_target, target_text)
 
         r_ms = ttk.Frame(pm_lf)
         r_ms.pack(fill="x", pady=2)
@@ -332,9 +354,9 @@ class SetupPanel(ttk.Frame):
         r_sf1 = ttk.Frame(sf_lf)
         r_sf1.pack(fill="x", pady=2)
         ovp_label = ttk.Label(r_sf1, text="OVP (V):")
-        ovp_label.pack(side="left")
+        ovp_label.grid(row=0, column=0, sticky="w")
         ovp_entry = self._register(ttk.Entry(r_sf1, textvariable=self.ovp_var, width=7))
-        ovp_entry.pack(side="left", padx=(3, 8))
+        ovp_entry.grid(row=0, column=1, sticky="ew", padx=(3, 8))
         ovp_text = (
             "Over-Voltage Protection (V): PSU hardware voltage limit to prevent "
             "excessive voltage across the UUT."
@@ -343,9 +365,9 @@ class SetupPanel(ttk.Frame):
         ToolTip(ovp_entry, ovp_text)
 
         ocp_label = ttk.Label(r_sf1, text="OCP (A):")
-        ocp_label.pack(side="left")
+        ocp_label.grid(row=0, column=2, sticky="w")
         ocp_entry = self._register(ttk.Entry(r_sf1, textvariable=self.ocp_var, width=7))
-        ocp_entry.pack(side="left", padx=(3, 8))
+        ocp_entry.grid(row=0, column=3, sticky="ew", padx=(3, 8))
         ocp_text = (
             "Over-Current Protection (A): PSU hardware current limit to protect "
             "the UUT and setup from over-current or short circuits."
@@ -354,9 +376,12 @@ class SetupPanel(ttk.Frame):
         ToolTip(ocp_entry, ocp_text)
 
         max_temp_label = ttk.Label(r_sf1, text="Max Temp (°C):")
-        max_temp_label.pack(side="left")
+        max_temp_label.grid(row=0, column=4, sticky="w")
         max_temp_entry = self._register(ttk.Entry(r_sf1, textvariable=self.max_temp_var, width=7))
-        max_temp_entry.pack(side="left", padx=3)
+        max_temp_entry.grid(row=0, column=5, sticky="ew", padx=3)
+        r_sf1.columnconfigure(1, weight=1)
+        r_sf1.columnconfigure(3, weight=1)
+        r_sf1.columnconfigure(5, weight=1)
         max_temp_text = (
             "Maximum allowed UUT temperature (°C). Exceeding this limit triggers "
             "an immediate mandatory AUTO-ABORT (PSU OFF)."
@@ -367,9 +392,9 @@ class SetupPanel(ttk.Frame):
         r_sf2 = ttk.Frame(sf_lf)
         r_sf2.pack(fill="x", pady=2)
         sense_label = ttk.Label(r_sf2, text="Sense Pulse:")
-        sense_label.pack(side="left")
+        sense_label.grid(row=0, column=0, sticky="w")
         sense_v_entry = self._register(ttk.Entry(r_sf2, textvariable=self.sense_v_var, width=5))
-        sense_v_entry.pack(side="left", padx=(3, 1))
+        sense_v_entry.grid(row=0, column=1, sticky="ew", padx=(3, 1))
         sense_s_entry = self._register(ttk.Entry(r_sf2, textvariable=self.sense_s_var, width=5))
         sense_text = (
             "Initial low-voltage pulse (1.0 V for 3.0 s) applied before main power "
@@ -378,19 +403,22 @@ class SetupPanel(ttk.Frame):
         ToolTip(sense_label, sense_text)
         ToolTip(sense_v_entry, sense_text)
         ToolTip(sense_s_entry, sense_text)
-        ttk.Label(r_sf2, text="V /").pack(side="left")
-        sense_s_entry.pack(side="left", padx=(2, 1))
+        ttk.Label(r_sf2, text="V /").grid(row=0, column=2, sticky="w")
+        sense_s_entry.grid(row=0, column=3, sticky="ew", padx=(2, 1))
         grace_label = ttk.Label(r_sf2, text="s   Grace:")
-        grace_label.pack(side="left")
+        grace_label.grid(row=0, column=4, sticky="w")
         grace_entry = self._register(ttk.Entry(r_sf2, textvariable=self.grace_s_var, width=5))
-        grace_entry.pack(side="left", padx=(3, 1))
+        grace_entry.grid(row=0, column=5, sticky="ew", padx=(3, 1))
         grace_text = (
             "Startup grace period (s) after main power turns ON before transient "
             "burn/fault checks engage, preventing false trips during initial ramp."
         )
         ToolTip(grace_label, grace_text)
         ToolTip(grace_entry, grace_text)
-        ttk.Label(r_sf2, text="s").pack(side="left")
+        ttk.Label(r_sf2, text="s").grid(row=0, column=6, sticky="w")
+        r_sf2.columnconfigure(1, weight=1)
+        r_sf2.columnconfigure(3, weight=1)
+        r_sf2.columnconfigure(5, weight=1)
 
         # ---- MAIN 3 CONTROL BUTTONS (Pinned at bottom of Left Panel) ----
         ctrl_bar = ttk.Frame(self, padding=(8, 6))
@@ -470,23 +498,20 @@ class SetupPanel(ttk.Frame):
             if device_status is None:
                 if enabled.get(key, False):
                     lbl.configure(text=f"● {label}: --", fg="#64748B")
-                    if not lbl.winfo_ismapped():
-                        lbl.pack(side="left", padx=(0, 8))
+                    lbl.grid()
                 else:
-                    lbl.pack_forget()
+                    lbl.grid_remove()
                 continue
 
             entry = device_status.get(key)
             if entry is None:
-                lbl.pack_forget()
+                lbl.grid_remove()
             elif entry.get("ok"):
                 lbl.configure(text=f"● {label}: OK", fg="#15803D")
-                if not lbl.winfo_ismapped():
-                    lbl.pack(side="left", padx=(0, 8))
+                lbl.grid()
             else:
                 lbl.configure(text=f"● {label}: ERR", fg="#DC2626")
-                if not lbl.winfo_ismapped():
-                    lbl.pack(side="left", padx=(0, 8))
+                lbl.grid()
 
     def _sync_psu_output_state(self, running: bool = False) -> None:
         if not hasattr(self, "cb_psu_ch"):

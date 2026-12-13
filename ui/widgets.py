@@ -48,11 +48,9 @@ class ToolTip:
     def _show(self) -> None:
         if self._tip is not None or not self.widget.winfo_exists():
             return
-        x = self.widget.winfo_rootx() + 12
-        y = self.widget.winfo_rooty() + self.widget.winfo_height() + 4
         tip = tk.Toplevel(self.widget)
         tip.wm_overrideredirect(True)
-        tip.wm_geometry(f"+{x}+{y}")
+        tip.attributes("-topmost", True)
         tk.Label(
             tip,
             text=self.text,
@@ -64,6 +62,22 @@ class ToolTip:
             relief="solid",
             borderwidth=1,
         ).pack()
+        tip.update_idletasks()
+
+        tip_w = tip.winfo_reqwidth()
+        tip_h = tip.winfo_reqheight()
+        screen_w = tip.winfo_screenwidth()
+        screen_h = tip.winfo_screenheight()
+        widget_x = self.widget.winfo_rootx()
+        widget_y = self.widget.winfo_rooty()
+        widget_h = self.widget.winfo_height()
+
+        x = widget_x + 12
+        y = widget_y + widget_h + 4
+        if y + tip_h > screen_h - 45:
+            y = widget_y - tip_h - 6
+        x = max(8, min(x, screen_w - tip_w - 8))
+        tip.wm_geometry(f"+{x}+{y}")
         self._tip = tip
 
     def _hide(self, _event=None) -> None:

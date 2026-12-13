@@ -215,9 +215,27 @@ class MonitoringPanel(ttk.Frame):
         self.fig.subplots_adjust(bottom=0.24)
 
     def _update_legend(self) -> None:
-        handles, _ = self.ax.get_legend_handles_labels()
+        handles, labels = self.ax.get_legend_handles_labels()
         if handles:
+            def channel_number(label: str) -> Optional[int]:
+                for token in label.upper().split():
+                    if token.startswith("CH") and token[2:].isdigit():
+                        return int(token[2:])
+                return None
+
+            def legend_rank(item):
+                handle, label = item
+                if "(AMBIENT)" in label.upper():
+                    return (0, 0, label)
+                num = channel_number(label)
+                if num is not None:
+                    return (1, num, label)
+                return (2, 0, label)
+
+            ordered = sorted(zip(handles, labels), key=legend_rank)
             self.ax.legend(
+                [handle for handle, _ in ordered],
+                [label for _, label in ordered],
                 loc="upper center",
                 bbox_to_anchor=(0.5, -0.18),
                 ncol=4,
@@ -253,11 +271,29 @@ class MonitoringPanel(ttk.Frame):
             self.tree.delete(item)
 
         self._init_empty_axes()
-        for idx, (ch, lbl) in enumerate(uut_labels.items()):
-            line, = self.ax.plot([], [], label=f"{ch} ({lbl})", color=self.COLORS[idx % len(self.COLORS)], linewidth=1.8)
-            self._lines[ch] = line
-        amb_line, = self.ax.plot([], [], label=f"{ambient_ch} (Ambient)", color="#7F8C8D", linewidth=1.4)
+        sorted_uut_items = sorted(
+            uut_labels.items(),
+            key=lambda item: int(item[0][2:])
+            if item[0].upper().startswith("CH") and item[0][2:].isdigit()
+            else 999,
+        )
+        amb_line, = self.ax.plot(
+            [], [],
+            label=f"{ambient_ch} (Ambient)",
+            color="#7F8C8D",
+            linewidth=1.4,
+            zorder=2,
+        )
         self._lines["AMBIENT"] = amb_line
+        for idx, (ch, lbl) in enumerate(sorted_uut_items):
+            line, = self.ax.plot(
+                [], [],
+                label=f"{ch} ({lbl})",
+                color=self.COLORS[idx % len(self.COLORS)],
+                linewidth=1.8,
+                zorder=3,
+            )
+            self._lines[ch] = line
 
         if use_chamber:
             self._setpoint_line = self.ax.axhline(
