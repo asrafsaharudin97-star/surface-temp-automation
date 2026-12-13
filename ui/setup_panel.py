@@ -113,15 +113,15 @@ class SetupPanel(ttk.Frame):
         body_wrap.pack(fill="both", expand=True)
 
         canvas = tk.Canvas(body_wrap, highlightthickness=0, bg="#F8FAFC")
-        sb = ttk.Scrollbar(body_wrap, orient="vertical", command=canvas.yview)
         self.scroll_frame = ttk.Frame(canvas, padding=(8, 6))
         self.scroll_frame.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
         canvas_win = canvas.create_window((0, 0), window=self.scroll_frame, anchor="nw")
         canvas.bind("<Configure>", lambda e: canvas.itemconfig(canvas_win, width=e.width))
-        canvas.configure(yscrollcommand=sb.set)
 
         canvas.pack(side="left", fill="both", expand=True)
-        sb.pack(side="right", fill="y")
+        canvas.bind("<MouseWheel>", lambda e: canvas.yview_scroll(int(-1 * (e.delta / 120)), "units"))
+        canvas.bind("<Button-4>", lambda e: canvas.yview_scroll(-1, "units"))
+        canvas.bind("<Button-5>", lambda e: canvas.yview_scroll(1, "units"))
 
         # ---- TEST METADATA ----
         meta_lf = ttk.LabelFrame(self.scroll_frame, text="TEST METADATA", padding=6)
