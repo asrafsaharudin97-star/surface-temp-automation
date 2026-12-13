@@ -39,9 +39,9 @@ class LabSimulator:
             "CH04": ambient_c,
         }
         self._rth_map: Dict[str, float] = {
-            "CH02": 3.7,   # Hot spot (~46 C rise at 12.5 W)
-            "CH03": 3.2,
-            "CH04": 2.8,
+            "CH02": 3.0,   # Hot spot (~37.5 C rise at 12.5 W)
+            "CH03": 2.6,
+            "CH04": 2.2,
         }
         self._last_update = time.monotonic()
 
@@ -67,7 +67,10 @@ class LabSimulator:
         elif self.manual_step:
             return
         else:
-            dt = max(0.01, (now - self._last_update) * self.time_scale)
+            raw_dt = (now - self._last_update) * self.time_scale
+            if raw_dt < 0.05:
+                return
+            dt = min(raw_dt, 15.0)
         self._last_update = now
 
         # 1. Chamber thermal ramp (tau ~ 45s in sim)
@@ -79,8 +82,8 @@ class LabSimulator:
         # 2. Electrical power
         _, _, power_w = self.get_electrical_readout()
 
-        # 3. UUT thermal response (realistic tau ~ 360s -> ~7.5 C/min initial rise at 12.5 W)
-        tau_uut = 360.0
+        # 3. UUT thermal response (realistic tau ~ 540s -> smooth, gradual heating)
+        tau_uut = 540.0
         for ch, rth in self._rth_map.items():
             if self.fault_mode == "no_temp_rise" and ch == "CH02":
                 target_t = self.chamber_temp_c + 0.5

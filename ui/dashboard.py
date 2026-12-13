@@ -7,7 +7,7 @@ import time
 import tkinter as tk
 from pathlib import Path
 from tkinter import messagebox, ttk
-from typing import Any, Optional, Tuple
+from typing import Any, Optional, Tuple, Union
 
 from config.settings_manager import SettingsManager
 from core.models import TestSummary
@@ -46,6 +46,7 @@ class SurfaceTempDashboardApp:
         self._active_sim_speed: float = 1.0
         self.total_timer_var = tk.StringVar(value="00:00:00")
         self.phase_timer_var = tk.StringVar(value="00:00:00")
+        self.phase_label_var = tk.StringVar(value="CURRENT PHASE")
         self._test_start_mono: Optional[float] = None
         self._phase_start_mono: Optional[float] = None
         self._current_phase: Optional[str] = None
@@ -99,7 +100,7 @@ class SurfaceTempDashboardApp:
         right_top.pack(side="right")
 
         self._make_timer_box(right_top, "TOTAL ELAPSED", self.total_timer_var, "#34D399").pack(side="left", padx=6)
-        self.phase_timer_box = self._make_timer_box(right_top, "CURRENT PHASE", self.phase_timer_var, "#38BDF8")
+        self.phase_timer_box = self._make_timer_box(right_top, self.phase_label_var, self.phase_timer_var, "#38BDF8")
 
         # ---- MAIN 2-COLUMN BODY ----
         main_pane = ttk.Frame(self.root)
@@ -125,9 +126,10 @@ class SurfaceTempDashboardApp:
         self._update_sim_speed_state()
         self._update_phase_timer_visibility()
 
-    def _make_timer_box(self, parent: tk.Widget, label: str, var: tk.StringVar, fg_color: str) -> tk.Frame:
+    def _make_timer_box(self, parent: tk.Widget, label: Union[str, tk.StringVar], var: tk.StringVar, fg_color: str) -> tk.Frame:
         box = tk.Frame(parent, bg="#0F172A", padx=12, pady=4)
-        tk.Label(box, text=label, bg="#0F172A", fg="#94A3B8", font=("Segoe UI", 7, "bold")).pack()
+        lbl_kw = {"textvariable": label} if isinstance(label, tk.StringVar) else {"text": label}
+        tk.Label(box, bg="#0F172A", fg="#94A3B8", font=("Segoe UI", 7, "bold"), **lbl_kw).pack()
         tk.Label(box, textvariable=var, bg="#0F172A", fg=fg_color, font=("Consolas", 16, "bold")).pack()
         return box
 
@@ -150,6 +152,7 @@ class SurfaceTempDashboardApp:
         if not self.engine.is_running:
             self.engine.disconnect_all()
             self._connected_signature = None
+            self.setup_panel.update_connection_indicators(None)
 
     def _connection_signature(self) -> str:
         """Snapshot of settings that affect hardware connections."""
@@ -201,7 +204,7 @@ class SurfaceTempDashboardApp:
             now = time.monotonic()
             speed = self._active_sim_speed
             self.total_timer_var.set(format_hms((now - self._test_start_mono) * speed))
-            if self._phase_start_mono is not None:
+            if self._phase_start_mono is not None and not self.engine.is_paused:
                 self.phase_timer_var.set(format_hms((now - self._phase_start_mono) * speed))
         self.root.after(100, self._poll_events)
 
@@ -213,7 +216,17 @@ class SurfaceTempDashboardApp:
         elif evt == "status":
             color_map = {"green": "#2E7D32", "blue": "#1D4ED8", "orange": "#D97706", "red": "#C62828"}
             bg = color_map.get(payload.get("color", "green"), "#475569")
-            self.lbl_status.configure(text=f" STATUS: {payload['text']} ", bg=bg)
+            status_txt = payload["text"]
+            self.lbl_status.configure(text=f" STATUS: {status_txt} ", bg=bg)
+            up = status_txt.upper()
+            if "PAUSED" in up:
+                self.phase_label_var.set("PAUSED")
+            elif "SOAK" in up:
+                self.phase_label_var.set("CHAMBER SOAK")
+            elif "RAMP" in up:
+                self.phase_label_var.set("CHAMBER RAMP")
+            elif "SENSE" in up:
+                self.phase_label_var.set("SENSE PULSE")
         elif evt == "init_ambient":
             self.monitor_panel.update_init_ambient(payload)
         elif evt == "r_initial":
@@ -231,23 +244,62 @@ class SurfaceTempDashboardApp:
             if rec.phase != self._current_phase or self._phase_start_mono is None:
                 self._current_phase = rec.phase
                 self._phase_start_mono = now - (phase_elapsed_s / speed)
+                if rec.phase.startswith("PAUSED"):
+                    self.phase_label_var.set("PAUSED")
+                elif rec.phase.startswith("STEP_") and rec.step_total:
+                    self.phase_label_var.set(f"STEP {rec.step_index}/{rec.step_total}")
+                elif "SOAK" in rec.phase:
+                    self.phase_label_var.set("CHAMBER SOAK")
+                elif "RAMP" in rec.phase:
+                    self.phase_label_var.set("CHAMBER RAMP")
+                elif "SENSE" in rec.phase:
+                    self.phase_label_var.set("SENSE PULSE")
             self.total_timer_var.set(format_hms((now - self._test_start_mono) * speed))
-            self.phase_timer_var.set(format_hms((now - self._phase_start_mono) * speed))
+            if not self.engine.is_paused:
+                self.phase_timer_var.set(format_hms((now - self._phase_start_mono) * speed))
             self.monitor_panel.update_sample(rec, payload.get("r_initial"))
         elif evt == "alert":
             if payload["severity"] == "ABORT":
                 messagebox.showerror(f"AUTO-ABORT ({payload['code']})", payload["message"])
             elif payload["severity"] == "PAUSE":
+                self.setup_panel.set_paused_state(True)
+                self.phase_label_var.set("PAUSED")
                 messagebox.showwarning(f"AUTO-PAUSE ({payload['code']})", payload["message"])
         elif evt == "connect_done":
             self.setup_panel.btn_connect.configure(state="normal", text=self._connect_btn_text)
-            self.setup_panel.refresh_channel_summary()
-            self._save_settings()
-            self.monitor_panel.append_log("CONNECT", "OK", payload)
-            self.lbl_status.configure(text=" STATUS: CONNECTED & VERIFIED ", bg="#2E7D32")
+            device_status = payload.get("device_status", {})
+            errors = payload.get("errors", {})
+            self.setup_panel.update_connection_indicators(device_status)
+
+            for key, entry in device_status.items():
+                label = entry.get("label", key)
+                if entry.get("ok"):
+                    self.monitor_panel.append_log("CONNECT", label.upper(), entry.get("detail", "Connected"), "INFO")
+                else:
+                    self.monitor_panel.append_log("CONNECT", label.upper(), entry.get("error", "Connection failed"), "ERROR")
+
+            if "auto_sense" in payload:
+                a = payload["auto_sense"]
+                self.monitor_panel.append_log(
+                    "CONNECT", "AUTO-SENSE", f"Amb={a['ambient']}, UUT={list(a['uuts'].keys())}", "INFO"
+                )
+
+            if errors:
+                self._connected_signature = None
+                self.lbl_status.configure(text=" STATUS: CONNECTION ERROR ", bg="#C62828")
+                err_lines = [
+                    f"- {device_status[k]['label']}: {msg}"
+                    for k, msg in errors.items()
+                ]
+                messagebox.showerror("Connection Error", "Failed to connect:\n\n" + "\n".join(err_lines))
+            else:
+                self.setup_panel.refresh_channel_summary()
+                self._save_settings()
+                self.lbl_status.configure(text=" STATUS: CONNECTED & VERIFIED ", bg="#2E7D32")
         elif evt == "connect_err":
             self.setup_panel.btn_connect.configure(state="normal", text=self._connect_btn_text)
             self._connected_signature = None
+            self.lbl_status.configure(text=" STATUS: CONNECTION ERROR ", bg="#C62828")
             self.monitor_panel.append_log("CONNECT", "ERROR", payload, "ERROR")
             messagebox.showerror("Connection Error", payload)
         elif evt == "finished":
@@ -257,6 +309,7 @@ class SurfaceTempDashboardApp:
             self._phase_start_mono = None
             self._current_phase = None
             self._active_sim_speed = 1.0
+            self.phase_label_var.set("CURRENT PHASE")
             self.setup_panel.set_running_state(False)
             self.chk_sim.configure(state="normal")
             self._update_sim_speed_state()
@@ -277,16 +330,13 @@ class SurfaceTempDashboardApp:
             return
         self._connect_btn_text = btn.cget("text")
         btn.configure(state="disabled", text="Connecting...")
+        self.setup_panel.update_connection_indicators(None)
         self._connected_signature = self._connection_signature()
 
         def _worker():
             try:
-                info = self.engine.connect_and_verify()
-                msg_parts = [f"{k}={v}" for k, v in info.items() if k != "auto_sense"]
-                if "auto_sense" in info:
-                    a = info["auto_sense"]
-                    msg_parts.append(f"Auto-Sense: Amb={a['ambient']}, UUT={list(a['uuts'].keys())}")
-                self._enqueue_engine_event("connect_done", " | ".join(msg_parts))
+                info = self.engine.connect_and_verify(raise_on_error=False)
+                self._enqueue_engine_event("connect_done", info)
             except Exception as exc:
                 self._enqueue_engine_event("connect_err", str(exc))
 
@@ -336,6 +386,7 @@ class SurfaceTempDashboardApp:
         )
         self.total_timer_var.set("00:00:00")
         self.phase_timer_var.set("00:00:00")
+        self.phase_label_var.set("CURRENT PHASE")
         self._update_phase_timer_visibility()
         self.setup_panel.set_running_state(True)
         self.chk_sim.configure(state="disabled")
@@ -349,7 +400,8 @@ class SurfaceTempDashboardApp:
         self.engine.start()
 
     def _handle_pause_resume(self) -> None:
-        self.engine.toggle_pause()
+        paused = self.engine.toggle_pause()
+        self.setup_panel.set_paused_state(paused)
 
     def _handle_emergency_stop(self) -> None:
         self.engine.emergency_stop()

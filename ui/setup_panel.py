@@ -1,6 +1,6 @@
 import tkinter as tk
 from tkinter import ttk
-from typing import Any, Callable, Dict, List
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from drivers.datalogger_lan import YokogawaDataloggerLAN
 from drivers.power_meter import YokogawaPowerMeter
@@ -249,6 +249,19 @@ class SetupPanel(ttk.Frame):
         )
         self.btn_connect.pack(fill="x", pady=(6, 2))
 
+        status_strip = tk.Frame(eq_lf)
+        status_strip.pack(fill="x", pady=(2, 0))
+        self._conn_badges: Dict[str, Tuple[str, tk.Label]] = {}
+        for key, label in (
+            ("chamber", "Chamber"),
+            ("psu", "PSU"),
+            ("datalogger", "Datalogger"),
+            ("power_meter", "Power Meter"),
+        ):
+            lbl = tk.Label(status_strip, text=f"● {label}: --", fg="#64748B", font=("Segoe UI", 8, "bold"))
+            self._conn_badges[key] = (label, lbl)
+        self.update_connection_indicators(None)
+
         # ---- 2. POWER MODE & STEP SEQUENCE ----
         pm_lf = ttk.LabelFrame(self.scroll_frame, text="2. POWER MODE & STEP SEQUENCE", padding=6)
         pm_lf.pack(fill="x", pady=(0, 6))
@@ -334,7 +347,7 @@ class SetupPanel(ttk.Frame):
 
         self.btn_pause = tk.Button(
             ctrl_bar,
-            text="⏸  PAUSE / RESUME",
+            text="⏸ PAUSE",
             bg="#D97706",
             fg="white",
             activebackground="#B45309",
@@ -390,6 +403,37 @@ class SetupPanel(ttk.Frame):
         self.refresh_channel_summary()
         self.on_settings_changed()
 
+    def update_connection_indicators(self, device_status: Optional[Dict[str, Dict[str, Any]]] = None) -> None:
+        if not hasattr(self, "_conn_badges"):
+            return
+        enabled = {
+            "chamber": bool(self.use_chamber_var.get()),
+            "psu": True,
+            "datalogger": True,
+            "power_meter": bool(self.use_pm_var.get()),
+        }
+        for key, (label, lbl) in self._conn_badges.items():
+            if device_status is None:
+                if enabled.get(key, False):
+                    lbl.configure(text=f"● {label}: --", fg="#64748B")
+                    if not lbl.winfo_ismapped():
+                        lbl.pack(side="left", padx=(0, 8))
+                else:
+                    lbl.pack_forget()
+                continue
+
+            entry = device_status.get(key)
+            if entry is None:
+                lbl.pack_forget()
+            elif entry.get("ok"):
+                lbl.configure(text=f"● {label}: OK", fg="#15803D")
+                if not lbl.winfo_ismapped():
+                    lbl.pack(side="left", padx=(0, 8))
+            else:
+                lbl.configure(text=f"● {label}: ERR", fg="#DC2626")
+                if not lbl.winfo_ismapped():
+                    lbl.pack(side="left", padx=(0, 8))
+
     def _update_chamber_state(self) -> None:
         st = "normal" if self.use_chamber_var.get() else "disabled"
         cb_st = "readonly" if self.use_chamber_var.get() else "disabled"
@@ -422,6 +466,12 @@ class SetupPanel(ttk.Frame):
         self.ent_steps.configure(state="normal" if self.multi_step_var.get() else "disabled")
         self.on_settings_changed()
 
+    def set_paused_state(self, paused: bool) -> None:
+        if paused:
+            self.btn_pause.configure(text="▶ RESUME", bg="#0284C7", activebackground="#0369A1")
+        else:
+            self.btn_pause.configure(text="⏸ PAUSE", bg="#D97706", activebackground="#B45309")
+
     def set_running_state(self, running: bool) -> None:
         state_val = "disabled" if running else "normal"
         for w in self._lockable_widgets:
@@ -433,6 +483,7 @@ class SetupPanel(ttk.Frame):
             self._update_chamber_state()
             self._update_pm_state()
             self._update_power_mode_ui()
+            self.set_paused_state(False)
 
         self.btn_start.configure(state="disabled" if running else "normal")
         self.btn_pause.configure(state="normal" if running else "disabled")

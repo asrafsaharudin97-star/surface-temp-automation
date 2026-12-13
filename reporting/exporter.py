@@ -159,7 +159,7 @@ class ReportExporter:
 
             if summary.power_injection_elapsed_s is not None and summary.power_injection_elapsed_s > 0:
                 p_min = summary.power_injection_elapsed_s / 60.0
-                ax.axvline(p_min, linestyle="--", color="#555555", linewidth=1.2)
+                ax.axvline(p_min, linestyle="--", color="#555555", linewidth=1.2, label="Power ON")
                 ax.text(
                     p_min,
                     0.95,
@@ -174,13 +174,23 @@ class ReportExporter:
             f"Surface Temperature Profile - {summary.sample_id} ({summary.termination_status})",
             fontsize=12,
             fontweight="bold",
+            pad=30,
         )
         ax.set_xlabel("Elapsed Time (Minutes)", fontsize=10)
         ax.set_ylabel("Temperature (°C)", fontsize=10)
         ax.grid(True, linestyle=":", alpha=0.6)
-        ax.legend(loc="best", fontsize=8.5, framealpha=0.9)
+        handles, _ = ax.get_legend_handles_labels()
+        if handles:
+            ax.legend(
+                loc="lower center",
+                bbox_to_anchor=(0.5, 1.02),
+                ncol=min(4, len(handles)),
+                fontsize=8.5,
+                frameon=True,
+                framealpha=0.9,
+            )
         fig.tight_layout()
-        fig.savefig(self.png_path)
+        fig.savefig(self.png_path, bbox_inches="tight")
         plt.close(fig)
         return self.png_path
 

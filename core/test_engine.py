@@ -151,28 +151,51 @@ class SurfaceTempTestEngine:
             except Exception:
                 pass
 
-    def connect_and_verify(self) -> Dict[str, Any]:
-        """Connects enabled instruments and runs Datalogger Auto-Sense Channel."""
+    def connect_and_verify(self, raise_on_error: bool = True) -> Dict[str, Any]:
+        """Connects enabled instruments independently and runs Datalogger Auto-Sense Channel."""
         self.disconnect_all()
         self.build_drivers()
         info: Dict[str, Any] = {}
+        device_status: Dict[str, Dict[str, Any]] = {}
+        errors: Dict[str, str] = {}
 
+        targets = []
         if self.settings["chamber"]["use_chamber"]:
-            info["chamber"] = self.chamber.connect()
-        info["psu"] = self.psu.connect()
-        info["datalogger"] = self.datalogger.connect()
-
+            targets.append(("chamber", "Chamber", self.chamber))
+        targets.append(("psu", "PSU", self.psu))
+        targets.append(("datalogger", "Datalogger", self.datalogger))
         if self.settings["power_meter"]["use_power_meter"]:
-            info["power_meter"] = self.power_meter.connect()
+            targets.append(("power_meter", "Power Meter", self.power_meter))
+
+        for key, label, drv in targets:
+            try:
+                res = drv.connect()
+                info[key] = res
+                device_status[key] = {"ok": True, "label": label, "detail": res}
+            except Exception as exc:
+                err_msg = str(exc)
+                errors[key] = err_msg
+                device_status[key] = {"ok": False, "label": label, "error": err_msg}
 
         # Auto-Sense Channel (v3.25+)
-        if self.settings["datalogger"].get("auto_sense_channels", True):
-            max_ch = int(self.settings["datalogger"].get("scan_max_channels", 20))
-            amb_ch, uut_map = self.datalogger.auto_sense_channels(max_channels=max_ch)
-            if amb_ch and uut_map:
-                self.settings["datalogger"]["ambient_channel"] = amb_ch
-                self.settings["datalogger"]["uut_channels"] = uut_map
-                info["auto_sense"] = {"ambient": amb_ch, "uuts": uut_map}
+        if device_status.get("datalogger", {}).get("ok") and self.settings["datalogger"].get("auto_sense_channels", True):
+            try:
+                max_ch = int(self.settings["datalogger"].get("scan_max_channels", 20))
+                amb_ch, uut_map = self.datalogger.auto_sense_channels(max_channels=max_ch)
+                if amb_ch and uut_map:
+                    self.settings["datalogger"]["ambient_channel"] = amb_ch
+                    self.settings["datalogger"]["uut_channels"] = uut_map
+                    info["auto_sense"] = {"ambient": amb_ch, "uuts": uut_map}
+            except Exception as exc:
+                err_msg = f"Auto-Sense failed: {exc}"
+                errors["datalogger"] = err_msg
+                device_status["datalogger"] = {"ok": False, "label": "Datalogger", "error": err_msg}
+
+        info["device_status"] = device_status
+        info["errors"] = errors
+        if errors and raise_on_error:
+            summary_msg = "; ".join(f"{device_status[k]['label']}: {msg}" for k, msg in errors.items())
+            raise ConnectionError(summary_msg)
 
         return info
 

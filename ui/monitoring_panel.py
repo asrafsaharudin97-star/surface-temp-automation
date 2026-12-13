@@ -207,6 +207,20 @@ class MonitoringPanel(ttk.Frame):
         self.ax.grid(True, linestyle=":", alpha=0.6)
         self.fig.tight_layout()
 
+    def _update_legend(self) -> None:
+        handles, _ = self.ax.get_legend_handles_labels()
+        if handles:
+            self.ax.legend(
+                loc="lower center",
+                bbox_to_anchor=(0.5, 1.02),
+                ncol=min(4, len(handles)),
+                fontsize=8,
+                frameon=True,
+                framealpha=0.9,
+            )
+        self.ax.set_title("Temperature Profile vs Time", fontsize=10, fontweight="bold", pad=28)
+        self.fig.tight_layout()
+
     def reset_for_new_test(
         self,
         ambient_ch: str,
@@ -242,12 +256,25 @@ class MonitoringPanel(ttk.Frame):
             self._setpoint_line = self.ax.axhline(
                 chamber_sp, linestyle="--", color="#2E86C1", linewidth=1.2, label=f"Setpoint ({chamber_sp:.1f}°C)"
             )
-        self.ax.legend(loc="upper left", fontsize=8, framealpha=0.85)
+        self._update_legend()
         self.canvas.draw_idle()
 
     def mark_power_started(self, elapsed_s: float) -> None:
         if self._power_vline is None:
-            self._power_vline = self.ax.axvline(elapsed_s / 60.0, linestyle="--", color="#475569", linewidth=1.1)
+            x_min = elapsed_s / 60.0
+            self._power_vline = self.ax.axvline(
+                x_min, linestyle="--", color="#475569", linewidth=1.1, label="Power ON"
+            )
+            self.ax.text(
+                x_min,
+                0.96,
+                " Power ON",
+                transform=self.ax.get_xaxis_transform(),
+                fontsize=8,
+                color="#334155",
+                verticalalignment="top",
+            )
+            self._update_legend()
             self.canvas.draw_idle()
 
     def update_init_ambient(self, temp_c: float) -> None:
