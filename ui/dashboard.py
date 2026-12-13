@@ -3,6 +3,7 @@ import queue
 import subprocess
 import sys
 import threading
+import time
 import tkinter as tk
 from pathlib import Path
 from tkinter import messagebox, ttk
@@ -14,6 +15,7 @@ from core.test_engine import SurfaceTempTestEngine
 from reporting.exporter import format_hms
 from ui.monitoring_panel import MonitoringPanel
 from ui.setup_panel import SetupPanel
+from ui.widgets import SafeCombobox
 
 
 class SurfaceTempDashboardApp:
@@ -24,6 +26,8 @@ class SurfaceTempDashboardApp:
         self.root.title("Surface Temperature Test Automation v3.29")
         self.root.geometry("1280x800")
         self.root.minsize(1100, 700)
+        if sys.platform == "win32":
+            self.root.state("zoomed")
 
         self.settings_mgr = SettingsManager()
         self.settings = self.settings_mgr.data
@@ -38,8 +42,13 @@ class SurfaceTempDashboardApp:
         self._connected_signature: Optional[str] = None
         self._connect_btn_text = ""
         self.sim_mode_var = tk.BooleanVar(value=bool(self.settings.get("simulation_mode", True)))
+        self.sim_speed_var = tk.StringVar(value="1x")
+        self._active_sim_speed: float = 1.0
         self.total_timer_var = tk.StringVar(value="00:00:00")
         self.phase_timer_var = tk.StringVar(value="00:00:00")
+        self._test_start_mono: Optional[float] = None
+        self._phase_start_mono: Optional[float] = None
+        self._current_phase: Optional[str] = None
 
         self._build_ui()
         self.root.protocol("WM_DELETE_WINDOW", self._on_close_window)
@@ -66,7 +75,13 @@ class SurfaceTempDashboardApp:
         self.chk_sim = ttk.Checkbutton(
             sub_row, text="Simulation Mode", variable=self.sim_mode_var, command=self._on_sim_toggle
         )
-        self.chk_sim.pack(side="left", padx=(0, 12))
+        self.chk_sim.pack(side="left", padx=(0, 8))
+
+        tk.Label(sub_row, text="Speed:", bg="#FFFFFF", fg="#334155", font=("Segoe UI", 8)).pack(side="left")
+        self.cmb_sim_speed = SafeCombobox(
+            sub_row, textvariable=self.sim_speed_var, values=("1x", "10x", "60x", "120x"), state="readonly", width=5
+        )
+        self.cmb_sim_speed.pack(side="left", padx=(3, 12))
 
         self.lbl_status = tk.Label(
             sub_row,
@@ -84,7 +99,7 @@ class SurfaceTempDashboardApp:
         right_top.pack(side="right")
 
         self._make_timer_box(right_top, "TOTAL ELAPSED", self.total_timer_var, "#34D399").pack(side="left", padx=6)
-        self._make_timer_box(right_top, "PHASE / STEP TIME", self.phase_timer_var, "#38BDF8").pack(side="left", padx=6)
+        self.phase_timer_box = self._make_timer_box(right_top, "CURRENT PHASE", self.phase_timer_var, "#38BDF8")
 
         # ---- MAIN 2-COLUMN BODY ----
         main_pane = ttk.Frame(self.root)
@@ -107,6 +122,8 @@ class SurfaceTempDashboardApp:
         self.monitor_panel.pack(side="left", fill="both", expand=True)
 
         self.monitor_panel.append_log("SYSTEM", "INIT", "Surface Temperature Test Automation v3.29 application is ready.")
+        self._update_sim_speed_state()
+        self._update_phase_timer_visibility()
 
     def _make_timer_box(self, parent: tk.Widget, label: str, var: tk.StringVar, fg_color: str) -> tk.Frame:
         box = tk.Frame(parent, bg="#0F172A", padx=12, pady=4)
@@ -114,9 +131,22 @@ class SurfaceTempDashboardApp:
         tk.Label(box, textvariable=var, bg="#0F172A", fg=fg_color, font=("Consolas", 16, "bold")).pack()
         return box
 
+    def _get_selected_sim_speed(self) -> float:
+        if not bool(self.sim_mode_var.get()):
+            return 1.0
+        try:
+            return max(1.0, float(self.sim_speed_var.get().rstrip("x")))
+        except ValueError:
+            return 1.0
+
+    def _update_sim_speed_state(self) -> None:
+        enabled = bool(self.sim_mode_var.get()) and not self.engine.is_running
+        self.cmb_sim_speed.configure(state="readonly" if enabled else "disabled")
+
     def _on_sim_toggle(self) -> None:
         self.settings["simulation_mode"] = bool(self.sim_mode_var.get())
         self._save_settings()
+        self._update_sim_speed_state()
         if not self.engine.is_running:
             self.engine.disconnect_all()
             self._connected_signature = None
@@ -133,11 +163,27 @@ class SurfaceTempDashboardApp:
             s["test_params"].get("comm_retry_count"),
         ))
 
+    def _update_phase_timer_visibility(self) -> None:
+        if not hasattr(self, "phase_timer_box"):
+            return
+        ch = self.settings["chamber"]
+        tp = self.settings["test_params"]
+        need_phase = (
+            (bool(ch.get("use_chamber", False)) and float(ch.get("soak_time_min", 0.0)) > 0.0)
+            or (bool(tp.get("multi_step_enabled", False)) and len(tp.get("steps", [])) > 1)
+        )
+        if need_phase:
+            if not self.phase_timer_box.winfo_ismapped():
+                self.phase_timer_box.pack(side="left", padx=6)
+        else:
+            self.phase_timer_box.pack_forget()
+
     def _save_settings(self) -> None:
         try:
             self.setup_panel.apply_to_settings()
             self.settings["simulation_mode"] = bool(self.sim_mode_var.get())
             self.settings_mgr.save()
+            self._update_phase_timer_visibility()
         except Exception:
             pass
 
@@ -151,6 +197,12 @@ class SurfaceTempDashboardApp:
                 self._dispatch_event(evt, payload)
         except queue.Empty:
             pass
+        if self.engine.is_running and self._test_start_mono is not None:
+            now = time.monotonic()
+            speed = self._active_sim_speed
+            self.total_timer_var.set(format_hms((now - self._test_start_mono) * speed))
+            if self._phase_start_mono is not None:
+                self.phase_timer_var.set(format_hms((now - self._phase_start_mono) * speed))
         self.root.after(100, self._poll_events)
 
     def _dispatch_event(self, evt: str, payload: Any) -> None:
@@ -167,11 +219,20 @@ class SurfaceTempDashboardApp:
         elif evt == "r_initial":
             self.monitor_panel.update_r_initial(payload)
         elif evt == "power_started":
+            self._phase_start_mono = time.monotonic()
             self.monitor_panel.mark_power_started(payload)
         elif evt == "sample":
             rec = payload["record"]
-            self.total_timer_var.set(format_hms(rec.elapsed_s))
-            self.phase_timer_var.set(format_hms(payload.get("phase_elapsed_s", 0.0)))
+            phase_elapsed_s = float(payload.get("phase_elapsed_s", 0.0))
+            now = time.monotonic()
+            speed = self._active_sim_speed
+            if self._test_start_mono is None:
+                self._test_start_mono = now - (rec.elapsed_s / speed)
+            if rec.phase != self._current_phase or self._phase_start_mono is None:
+                self._current_phase = rec.phase
+                self._phase_start_mono = now - (phase_elapsed_s / speed)
+            self.total_timer_var.set(format_hms((now - self._test_start_mono) * speed))
+            self.phase_timer_var.set(format_hms((now - self._phase_start_mono) * speed))
             self.monitor_panel.update_sample(rec, payload.get("r_initial"))
         elif evt == "alert":
             if payload["severity"] == "ABORT":
@@ -191,8 +252,14 @@ class SurfaceTempDashboardApp:
             messagebox.showerror("Connection Error", payload)
         elif evt == "finished":
             summary: TestSummary = payload
+            self.total_timer_var.set(format_hms(summary.total_duration_s))
+            self._test_start_mono = None
+            self._phase_start_mono = None
+            self._current_phase = None
+            self._active_sim_speed = 1.0
             self.setup_panel.set_running_state(False)
             self.chk_sim.configure(state="normal")
+            self._update_sim_speed_state()
             if summary.txt_path and Path(summary.txt_path).exists():
                 self.monitor_panel.set_report_preview(Path(summary.txt_path).read_text(encoding="utf-8"))
 
@@ -269,8 +336,16 @@ class SurfaceTempDashboardApp:
         )
         self.total_timer_var.set("00:00:00")
         self.phase_timer_var.set("00:00:00")
+        self._update_phase_timer_visibility()
         self.setup_panel.set_running_state(True)
         self.chk_sim.configure(state="disabled")
+        self.cmb_sim_speed.configure(state="disabled")
+        self._active_sim_speed = self._get_selected_sim_speed()
+        self.engine.sim_speed = self._active_sim_speed
+        now = time.monotonic()
+        self._test_start_mono = now
+        self._phase_start_mono = now
+        self._current_phase = None
         self.engine.start()
 
     def _handle_pause_resume(self) -> None:

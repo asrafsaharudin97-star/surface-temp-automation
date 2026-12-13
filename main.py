@@ -1,10 +1,10 @@
 import tkinter as tk
-from ui.dashboard import SurfaceTempDashboardApp
+from ui.dashboard import SurfaceTempDashboardApp as DashboardApp
 
 
 def main() -> None:
     root = tk.Tk()
-    app = SurfaceTempDashboardApp(root)
+    app = DashboardApp(root)
     root.mainloop()
 
 

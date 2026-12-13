@@ -397,6 +397,7 @@ class SetupPanel(ttk.Frame):
         self.ent_ch_sp.configure(state=st)
         self.ent_ch_soak.configure(state=st)
         self.cb_ch_post.configure(state=cb_st)
+        self.on_settings_changed()
 
     def _update_pm_state(self) -> None:
         st = "normal" if self.use_pm_var.get() else "disabled"
@@ -419,6 +420,7 @@ class SetupPanel(ttk.Frame):
         self._last_power_mode = mode
         self.lbl_target.configure(text="Target Power (W):" if mode == "CP" else "Target Voltage (V):")
         self.ent_steps.configure(state="normal" if self.multi_step_var.get() else "disabled")
+        self.on_settings_changed()
 
     def set_running_state(self, running: bool) -> None:
         state_val = "disabled" if running else "normal"

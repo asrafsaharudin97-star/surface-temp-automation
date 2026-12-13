@@ -35,11 +35,13 @@ class SurfaceTempTestEngine:
         on_event: Optional[Callable[[str, Any], None]] = None,
         simulator: Optional[LabSimulator] = None,
         fast_mode: bool = False,
+        sim_speed: float = 1.0,
     ):
         self.settings = settings
         self.report_dir = Path(report_dir)
         self.on_event = on_event or (lambda evt, payload: None)
         self.fast_mode = fast_mode  # Used for automated unit/stress tests
+        self.sim_speed = max(1.0, float(sim_speed))
 
         self.sim = simulator or LabSimulator(manual_step=fast_mode)
         if fast_mode:
@@ -73,6 +75,12 @@ class SurfaceTempTestEngine:
     @property
     def is_paused(self) -> bool:
         return self._pause_event.is_set()
+
+    @property
+    def _effective_sim_speed(self) -> float:
+        if not bool(self.settings.get("simulation_mode", True)):
+            return 1.0
+        return max(1.0, float(self.sim_speed))
 
     def _emit(self, event_type: str, payload: Any) -> None:
         try:
@@ -228,12 +236,18 @@ class SurfaceTempTestEngine:
             self.sim.step_physics(dt_override_s=seconds)
             return True
 
-        end_t = time.monotonic() + max(0.0, seconds)
+        speed = self._effective_sim_speed
+        end_t = time.monotonic() + (max(0.0, seconds) / speed)
         while time.monotonic() < end_t:
             if self._emergency_stop_event.is_set():
                 return False
             time.sleep(min(0.1, max(0.01, end_t - time.monotonic())))
-        return not self._emergency_stop_event.is_set()
+        if self._emergency_stop_event.is_set():
+            return False
+        if speed > 1.0:
+            self._sim_elapsed_s += seconds
+            self.sim.step_physics(dt_override_s=seconds)
+        return True
 
     def _read_vip(self) -> Tuple[float, float, float]:
         if self.settings["power_meter"]["use_power_meter"] and self.power_meter and self.power_meter.connected:
@@ -241,30 +255,41 @@ class SurfaceTempTestEngine:
         return self.psu.measure_vip()
 
     @staticmethod
-    def _compute_rate_c_per_hr(history: Deque[Tuple[float, float]], window_s: float = 600.0) -> Optional[float]:
-        """Calculates linear temperature drift rate in C/hr over recent window (default 10 min)."""
+    def _compute_rate_c_per_hr(
+        history: Deque[Tuple[float, float]],
+        window_s: float = 600.0,
+        min_window_s: float = 120.0,
+    ) -> Optional[float]:
+        """Calculates least-squares temperature drift rate in C/hr over recent window (default 10 min)."""
         if len(history) < 2:
             return None
-        t_latest, val_latest = history[-1]
-        # Find earliest sample within window
-        t_ref, val_ref = history[0]
-        for t_i, v_i in history:
-            if (t_latest - t_i) <= window_s:
-                t_ref, val_ref = t_i, v_i
-                break
-        dt_s = t_latest - t_ref
-        if dt_s < 10.0:
+        t_latest = history[-1][0]
+        pts = [(t, v) for t, v in history if (t_latest - t) <= window_s]
+        if len(pts) < 2 or (pts[-1][0] - pts[0][0]) < min_window_s:
             return None
-        return round(((val_latest - val_ref) / dt_s) * 3600.0, 3)
+
+        t0 = pts[0][0]
+        n = len(pts)
+        xs = [t - t0 for t, _ in pts]
+        ys = [v for _, v in pts]
+        mean_x = sum(xs) / n
+        mean_y = sum(ys) / n
+        denom = sum((x - mean_x) ** 2 for x in xs)
+        if denom <= 1e-12:
+            return None
+        numer = sum((x - mean_x) * (y - mean_y) for x, y in zip(xs, ys))
+        return round((numer / denom) * 3600.0, 3)
 
     def _run_sequence(self) -> None:
         start_dt = datetime.datetime.now()
         start_mono = time.monotonic()
         self._sim_elapsed_s = 0.0
         self._sample_count = 0
+        accelerated_sim = (not self.fast_mode) and self._effective_sim_speed > 1.0
+        self.sim.manual_step = self.fast_mode or accelerated_sim
 
         def get_elapsed() -> float:
-            return self._sim_elapsed_s if self.fast_mode else (time.monotonic() - start_mono)
+            return self._sim_elapsed_s if (self.fast_mode or accelerated_sim) else (time.monotonic() - start_mono)
 
         meta = self.settings.get("metadata", {})
         sample_id = meta.get("sample_id", "").strip() or "UUT"

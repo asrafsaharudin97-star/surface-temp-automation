@@ -1,7 +1,6 @@
 import tkinter as tk
 from tkinter import ttk, messagebox
-from typing import Callable, Dict, List, Optional, Tuple
-from ui.widgets import SafeCombobox
+from typing import Callable, Dict, List, Tuple
 
 
 class ChannelConfigDialog(tk.Toplevel):
@@ -26,8 +25,8 @@ class ChannelConfigDialog(tk.Toplevel):
         self.grab_set()
 
         self.on_save = on_save
-        self.all_ch_names: List[str] = [f"CH{i:02d}" for i in range(1, max_channels + 1)]
-        self.amb_var = tk.StringVar(value=ambient_channel)
+        self.uut_ch_names: List[str] = [f"CH{i:02d}" for i in range(2, max_channels + 1)]
+        self.amb_var = tk.StringVar(value="CH01 (Locked - Ambient)")
         self.uut_rows: List[Tuple[str, tk.BooleanVar, tk.StringVar]] = []
 
         self._build_ui(uut_channels)
@@ -36,14 +35,7 @@ class ChannelConfigDialog(tk.Toplevel):
         top = ttk.Frame(self, padding=10)
         top.pack(fill="x")
         ttk.Label(top, text="Ambient Channel:", font=("Segoe UI", 9, "bold")).pack(side="left")
-        amb_cb = SafeCombobox(top, textvariable=self.amb_var, values=self.all_ch_names, width=10)
-        amb_cb.pack(side="left", padx=8)
-        ttk.Label(
-            top,
-            text="(Auto-Sense assigns the first active channel)",
-            foreground="#555555",
-            font=("Segoe UI", 8),
-        ).pack(side="left")
+        ttk.Entry(top, textvariable=self.amb_var, state="readonly", width=24).pack(side="left", padx=8)
 
         ttk.Separator(self, orient="horizontal").pack(fill="x", padx=10)
 
@@ -68,7 +60,7 @@ class ChannelConfigDialog(tk.Toplevel):
             row=0, column=2, padx=6, pady=2, sticky="w"
         )
 
-        for idx, ch in enumerate(self.all_ch_names, start=1):
+        for idx, ch in enumerate(self.uut_ch_names, start=1):
             is_active = ch in uut_channels
             b_var = tk.BooleanVar(value=is_active)
             l_var = tk.StringVar(value=uut_channels.get(ch, f"UUT {idx}"))
@@ -84,18 +76,29 @@ class ChannelConfigDialog(tk.Toplevel):
         ttk.Button(btn_bar, text="Save Channels", command=self._save).pack(side="right", padx=4)
 
     def _save(self) -> None:
-        amb = self.amb_var.get().strip()
+        amb = "CH01"
         selected: Dict[str, str] = {}
+        seen_labels: Dict[str, str] = {}
         for ch, b_var, l_var in self.uut_rows:
             if b_var.get():
-                if ch == amb:
+                label = l_var.get().strip()
+                if not label:
                     messagebox.showwarning(
-                        "Channel Conflict",
-                        f"{ch} is already selected as the Ambient channel. Please select another channel.",
+                        "Invalid Label",
+                        f"Please enter a non-empty label for {ch}.",
                         parent=self,
                     )
                     return
-                selected[ch] = l_var.get().strip() or ch
+                key = label.lower()
+                if key in seen_labels:
+                    messagebox.showwarning(
+                        "Duplicate Label",
+                        f"Duplicate UUT label '{label}' on {ch} (already used by {seen_labels[key]}). Please use unique labels.",
+                        parent=self,
+                    )
+                    return
+                seen_labels[key] = ch
+                selected[ch] = label
 
         if not selected:
             messagebox.showwarning("No UUT", "Please select at least one UUT channel.", parent=self)

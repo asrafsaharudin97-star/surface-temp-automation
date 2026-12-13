@@ -8,7 +8,7 @@
     "notes": ""
   },
   "chamber": {
-    "use_chamber": true,
+    "use_chamber": false,
     "model": "ESPEC SH-242",
     "gpib_address": "GPIB0::1::INSTR",
     "setpoint_c": 40.0,
