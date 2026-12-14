@@ -8,10 +8,11 @@ if exist ".venv\Scripts\activate.bat" (
 echo ============================================================
 echo  Building Surface Temperature Test Automation v3.29 (.exe)
 echo ============================================================
-pip install -r requirements.txt || goto :error
-pip install pyinstaller || goto :error
+python -m pip install -r requirements.txt || goto :error
+python -m pip install pyinstaller || goto :error
+call "%~dp0prebuild.bat" --no-pause || goto :error
 
-pyinstaller --noconfirm --clean --onefile --noconsole ^
+python -m PyInstaller --noconfirm --clean --onefile --noconsole ^
   --name "SurfaceTempAutomation_v3.29" ^
   --add-data "config/settings.json;config" ^
   --distpath "%~dp0release" ^
