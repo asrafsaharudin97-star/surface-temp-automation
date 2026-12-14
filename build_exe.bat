@@ -17,15 +17,15 @@ python -m PyInstaller --noconfirm --clean --onefile --noconsole ^
   --icon="%~dp0asset\temperature.ico" ^
   --add-data "%~dp0config\settings.json;config" ^
   --add-data "%~dp0asset\temperature.ico;asset" ^
-  --distpath "%~dp0release" ^
-  --workpath "%~dp0release\_temp\build" ^
-  --specpath "%~dp0release\_temp" ^
+  --distpath "%~dp0surface_temperature_test" ^
+  --workpath "%~dp0surface_temperature_test\_temp\build" ^
+  --specpath "%~dp0surface_temperature_test\_temp" ^
   main.py || goto :error
 
 echo.
-echo Selesai! Fail .exe berada di folder: release\SurfaceTempAutomation_v1.0.0.exe
-if exist "%~dp0release\_temp" rmdir /s /q "%~dp0release\_temp"
-explorer "%~dp0release"
+echo Selesai! Fail .exe berada di folder: surface_temperature_test\SurfaceTempAutomation_v1.0.0.exe
+if exist "%~dp0surface_temperature_test\_temp" rmdir /s /q "%~dp0surface_temperature_test\_temp"
+explorer "%~dp0surface_temperature_test"
 pause
 exit /b 0
 

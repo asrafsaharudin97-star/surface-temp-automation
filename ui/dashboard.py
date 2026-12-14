@@ -20,11 +20,7 @@ from reporting.exporter import format_hms
 from ui.monitoring_panel import MonitoringPanel
 from ui.setup_panel import SetupPanel
 from ui.widgets import SafeCombobox, ToolTip
-
-
-APP_DEVELOPER = "Muhammad Asraf"
-APP_VERSION = "1.0.0"
-APP_DATE = "14 Dec 2026"
+from ui.app_metadata import APP_VERSION
 
 
 def resource_path(relative_path: str) -> Path:
@@ -37,13 +33,13 @@ class SurfaceTempDashboardApp:
 
     def __init__(self, root: tk.Tk):
         self.root = root
-        self.root.title(f"Surface Temperature Test Automation v{APP_VERSION}")
+        self.root.title(f"Surface Temperature Test Automation {APP_VERSION}")
         self.root.geometry("1280x800")
         self.root.minsize(1100, 700)
         if sys.platform == "win32":
             try:
                 ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(
-                    f"SurfaceTempAutomation.v{APP_VERSION}"
+                    f"SurfaceTempAutomation.{APP_VERSION}"
                 )
             except Exception:
                 pass
@@ -149,18 +145,6 @@ class SurfaceTempDashboardApp:
             "Elapsed time for the currently active stage only (resets for Chamber Soak, "
             "Sense Pulse, and each step).",
         )
-
-        # ---- BOTTOM METADATA FOOTER ----
-        footer = tk.Frame(self.root, bg="#F1F5F9", highlightbackground="#CBD5E1", highlightthickness=1, padx=10, pady=3)
-        footer.pack(side="bottom", fill="x", padx=8, pady=(0, 6))
-        tk.Label(
-            footer,
-            text=f"Developer: {APP_DEVELOPER}  |  Version: {APP_VERSION}  |  Date: {APP_DATE}",
-            bg="#F1F5F9",
-            fg="#475569",
-            font=("Segoe UI", 8),
-            anchor="e",
-        ).pack(side="right")
 
         # ---- MAIN 2-COLUMN BODY ----
         main_pane = ttk.Frame(self.root)

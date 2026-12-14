@@ -18,6 +18,7 @@ from reporting.plot_helper import (
     apply_bottom_legend,
     sort_channels,
 )
+from ui.app_metadata import APP_DEVELOPER, APP_VERSION, APP_VERSION_DATE
 from ui.widgets import ToolTip
 
 
@@ -246,6 +247,21 @@ class MonitoringPanel(ttk.Frame):
         self.txt_log.tag_configure("ERROR", foreground="#F87171")
         self.txt_log.pack(side="left", fill="both", expand=True)
         lsb.pack(side="right", fill="y")
+
+        # About tab
+        self.tab_about = ttk.Frame(self.notebook, padding=24)
+        self.notebook.add(self.tab_about, text="About")
+        ttk.Label(
+            self.tab_about,
+            text="Surface Temperature Test Automation",
+            font=("Segoe UI", 16, "bold"),
+        ).pack(anchor="w", pady=(0, 16))
+        for detail in (
+            f"Developer: {APP_DEVELOPER}",
+            f"Version: {APP_VERSION}",
+            f"Version Date: {APP_VERSION_DATE}",
+        ):
+            ttk.Label(self.tab_about, text=detail, font=("Segoe UI", 11)).pack(anchor="w", pady=3)
 
     def _make_card(
         self,
