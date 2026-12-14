@@ -90,7 +90,9 @@ class SurfaceTempTestEngine:
     def _set_status(self, text: str, color: str = "green") -> None:
         self._emit("status", {"text": text, "color": color})
 
-    def build_drivers(self) -> None:
+    def build_drivers(self, simulation_mode: Optional[bool] = None) -> None:
+        if simulation_mode is not None:
+            self.settings["simulation_mode"] = bool(simulation_mode)
         sim_mode = bool(self.settings.get("simulation_mode", True))
         retry = int(self.settings["test_params"].get("comm_retry_count", 3))
 
@@ -149,8 +151,15 @@ class SurfaceTempTestEngine:
             except Exception:
                 pass
 
-    def connect_and_verify(self, raise_on_error: bool = True) -> Dict[str, Any]:
+    def connect_and_verify(
+        self,
+        raise_on_error: bool = True,
+        simulation_mode: Optional[bool] = None,
+    ) -> Dict[str, Any]:
         """Connects enabled instruments independently and runs Datalogger Auto-Sense Channel."""
+        if simulation_mode is not None:
+            self.settings["simulation_mode"] = bool(simulation_mode)
+        sim_mode = bool(self.settings.get("simulation_mode", True))
         validation_errors = validate_settings(self.settings)
         if validation_errors:
             if raise_on_error:
@@ -160,7 +169,7 @@ class SurfaceTempTestEngine:
                 "errors": {"settings": "; ".join(validation_errors)},
             }
         self.disconnect_all()
-        self.build_drivers()
+        self.build_drivers(simulation_mode=sim_mode)
         info: Dict[str, Any] = {}
         device_status: Dict[str, Dict[str, Any]] = {}
         errors: Dict[str, str] = {}
@@ -374,9 +383,25 @@ class SurfaceTempTestEngine:
                 raise RuntimeError("Invalid settings: " + "; ".join(validation_errors))
             sanitize_channel_settings(self.settings)
 
-            # Ensure drivers connected
-            if self.psu is None or not self.psu.connected or self.datalogger is None or not self.datalogger.connected:
-                self.connect_and_verify()
+            # Ensure drivers connected (and match current simulation_mode)
+            sim_mode = bool(self.settings.get("simulation_mode", True))
+            if (
+                self.psu is None
+                or not self.psu.connected
+                or self.datalogger is None
+                or not self.datalogger.connected
+                or self.psu.simulation != sim_mode
+                or self.datalogger.simulation != sim_mode
+            ):
+                conn_info = self.connect_and_verify(raise_on_error=False, simulation_mode=sim_mode)
+                self._emit("device_status", conn_info.get("device_status", {}))
+                if conn_info.get("errors"):
+                    ds = conn_info.get("device_status", {})
+                    summary_msg = "; ".join(
+                        f"{ds.get(k, {}).get('label', k)}: {msg}"
+                        for k, msg in conn_info["errors"].items()
+                    )
+                    raise ConnectionError(summary_msg)
 
             # Re-read channels in case Auto-Sense updated them
             validation_errors = validate_settings(self.settings)

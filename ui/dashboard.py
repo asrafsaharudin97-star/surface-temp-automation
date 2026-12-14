@@ -40,6 +40,7 @@ class SurfaceTempDashboardApp:
         )
 
         self._connected_signature: Optional[str] = None
+        self._connecting: bool = False
         self.sim_mode_var = tk.BooleanVar(value=bool(self.settings.get("simulation_mode", True)))
         self.sim_speed_var = tk.StringVar(value="1x")
         self._active_sim_speed: float = 1.0
@@ -151,16 +152,19 @@ class SurfaceTempDashboardApp:
             return 1.0
 
     def _update_sim_speed_state(self) -> None:
-        enabled = bool(self.sim_mode_var.get()) and not self.engine.is_running
+        enabled = bool(self.sim_mode_var.get()) and not self.engine.is_running and not self._connecting
         self.cmb_sim_speed.configure(state="readonly" if enabled else "disabled")
 
     def _on_sim_toggle(self) -> None:
         self.settings["simulation_mode"] = bool(self.sim_mode_var.get())
+        self.engine.settings = self.settings
+        self.engine.sim_speed = self._get_selected_sim_speed()
         self._save_settings()
         self._update_sim_speed_state()
-        if not self.engine.is_running:
+        if not self.engine.is_running and not self._connecting:
             self.engine.disconnect_all()
             self._connected_signature = None
+            self.lbl_status.configure(text=" STATUS: READY ", bg="#475569")
             self.setup_panel.update_connection_indicators(None)
 
     def _connection_signature(self) -> str:
@@ -168,7 +172,7 @@ class SurfaceTempDashboardApp:
         s = self.settings
         return repr((
             bool(s.get("simulation_mode", True)),
-            (s["chamber"].get("use_chamber"), s["chamber"].get("gpib_address")),
+            (s["chamber"].get("use_chamber"), s["chamber"].get("model"), s["chamber"].get("gpib_address")),
             (s["psu"].get("model"), s["psu"].get("gpib_address"), s["psu"].get("channel")),
             (s["datalogger"].get("model"), s["datalogger"].get("ip_address"), s["datalogger"].get("port")),
             (s["power_meter"].get("use_power_meter"), s["power_meter"].get("model"), s["power_meter"].get("gpib_address")),
@@ -209,13 +213,14 @@ class SurfaceTempDashboardApp:
                 self._dispatch_event(evt, payload)
         except queue.Empty:
             pass
-        if self.engine.is_running and self._test_start_mono is not None:
-            now = time.monotonic()
-            speed = self._active_sim_speed
-            self.total_timer_var.set(format_hms((now - self._test_start_mono) * speed))
-            if self._phase_start_mono is not None:
-                self.phase_timer_var.set(format_hms((now - self._phase_start_mono) * speed))
-        self.root.after(100, self._poll_events)
+        finally:
+            if self.engine.is_running and self._test_start_mono is not None:
+                now = time.monotonic()
+                speed = self._active_sim_speed
+                self.total_timer_var.set(format_hms((now - self._test_start_mono) * speed))
+                if self._phase_start_mono is not None:
+                    self.phase_timer_var.set(format_hms((now - self._phase_start_mono) * speed))
+            self.root.after(100, self._poll_events)
 
     def _dispatch_event(self, evt: str, payload: Any) -> None:
         if evt == "log":
@@ -265,88 +270,105 @@ class SurfaceTempDashboardApp:
         elif evt == "alert":
             if payload["severity"] == "ABORT":
                 messagebox.showerror(f"AUTO-ABORT ({payload['code']})", payload["message"])
+        elif evt == "device_status":
+            self.setup_panel.update_connection_indicators(payload)
         elif evt == "connect_done":
-            self.setup_panel.btn_connect.configure(state="normal", text="Connect")
-            device_status = payload.get("device_status", {})
-            errors = payload.get("errors", {})
-            self.setup_panel.update_connection_indicators(device_status)
-            psu_entry = device_status.get("psu", {})
-            if psu_entry.get("ok"):
-                if "E3633" in str(psu_entry.get("detail", "")).upper():
-                    self.setup_panel.psu_model_var.set("Keysight E3633A")
-                self.setup_panel._sync_psu_output_state()
+            try:
+                device_status = payload.get("device_status", {})
+                errors = payload.get("errors", {})
+                self.setup_panel.update_connection_indicators(device_status)
+                psu_entry = device_status.get("psu", {})
+                if psu_entry.get("ok"):
+                    if "E3633" in str(psu_entry.get("detail", "")).upper():
+                        self.setup_panel.psu_model_var.set("Keysight E3633A")
+                    self.setup_panel._sync_psu_output_state()
 
-            for key, entry in device_status.items():
-                label = entry.get("label", key)
-                if entry.get("ok"):
-                    self.monitor_panel.append_log("CONNECT", label.upper(), entry.get("detail", "Connected"), "INFO")
+                for key, entry in device_status.items():
+                    label = entry.get("label", key)
+                    if entry.get("ok"):
+                        self.monitor_panel.append_log("CONNECT", label.upper(), entry.get("detail", "Connected"), "INFO")
+                    else:
+                        self.monitor_panel.append_log("CONNECT", label.upper(), entry.get("error", "Connection failed"), "ERROR")
+
+                if "auto_sense" in payload:
+                    a = payload["auto_sense"]
+                    self.monitor_panel.append_log(
+                        "CONNECT", "AUTO-SENSE", f"Amb={a['ambient']}, UUT={list(a['uuts'].keys())}", "INFO"
+                    )
+                elif payload.get("manual_channels"):
+                    self.monitor_panel.append_log(
+                        "CONNECT", "CHANNELS",
+                        "Manual channel configuration retained (Auto-Sense OFF)",
+                        "INFO",
+                    )
+
+                for warning in payload.get("warnings", []):
+                    self.monitor_panel.append_log("CONNECT", "CHANNEL", warning, "WARNING")
+
+                if errors:
+                    self._connected_signature = None
+                    self.lbl_status.configure(text=" STATUS: CONNECTION ERROR ", bg="#C62828")
+                    err_lines = [
+                        f"- {device_status.get(k, {}).get('label', k)}: {msg}"
+                        for k, msg in errors.items()
+                    ]
+                    messagebox.showerror("Connection Error", "Failed to connect:\n\n" + "\n".join(err_lines))
                 else:
-                    self.monitor_panel.append_log("CONNECT", label.upper(), entry.get("error", "Connection failed"), "ERROR")
+                    self.setup_panel.refresh_channel_summary()
+                    self._save_settings()
+                    self.lbl_status.configure(text=" STATUS: CONNECTED & VERIFIED ", bg="#2E7D32")
+                    enabled_instruments = ["psu", "datalogger"]
+                    if bool(self.settings["chamber"].get("use_chamber", False)):
+                        enabled_instruments.append("chamber")
+                    if bool(self.settings["power_meter"].get("use_power_meter", False)):
+                        enabled_instruments.append("power_meter")
 
-            if "auto_sense" in payload:
-                a = payload["auto_sense"]
-                self.monitor_panel.append_log(
-                    "CONNECT", "AUTO-SENSE", f"Amb={a['ambient']}, UUT={list(a['uuts'].keys())}", "INFO"
-                )
-            elif payload.get("manual_channels"):
-                self.monitor_panel.append_log(
-                    "CONNECT", "CHANNELS",
-                    "Manual channel configuration retained (Auto-Sense OFF)",
-                    "INFO",
-                )
-
-            for warning in payload.get("warnings", []):
-                self.monitor_panel.append_log("CONNECT", "CHANNEL", warning, "WARNING")
-
-            if errors:
-                self._connected_signature = None
-                self.lbl_status.configure(text=" STATUS: CONNECTION ERROR ", bg="#C62828")
-                err_lines = [
-                    f"- {device_status[k]['label']}: {msg}"
-                    for k, msg in errors.items()
-                ]
-                messagebox.showerror("Connection Error", "Failed to connect:\n\n" + "\n".join(err_lines))
-            else:
-                self.setup_panel.refresh_channel_summary()
-                self._save_settings()
-                self.lbl_status.configure(text=" STATUS: CONNECTED & VERIFIED ", bg="#2E7D32")
-                enabled_instruments = ["psu", "datalogger"]
-                if bool(self.settings["chamber"].get("use_chamber", False)):
-                    enabled_instruments.append("chamber")
-                if bool(self.settings["power_meter"].get("use_power_meter", False)):
-                    enabled_instruments.append("power_meter")
-
-                all_enabled_connected = (
-                    not payload.get("warnings")
-                    and all(
-                        key in device_status and bool(device_status[key].get("ok"))
-                        for key in enabled_instruments
+                    all_enabled_connected = (
+                        not payload.get("warnings")
+                        and all(
+                            key in device_status and bool(device_status[key].get("ok"))
+                            for key in enabled_instruments
+                        )
                     )
-                )
-                if all_enabled_connected:
-                    labels = {
-                        "psu": "PSU",
-                        "datalogger": "Datalogger",
-                        "chamber": "Chamber",
-                        "power_meter": "Power Meter",
-                    }
-                    connected_list = "\n".join(
-                        f"- {labels[key]}" for key in enabled_instruments
-                    )
-                    mode_text = "\n\n(Simulation Mode)" if bool(self.settings.get("simulation_mode", True)) else ""
-                    messagebox.showinfo(
-                        "Connection Successful",
-                        "Connection Successful!\n\n"
-                        "All enabled instruments are connected and ready.\n"
-                        f"{connected_list}"
-                        f"{mode_text}",
-                    )
+                    if all_enabled_connected:
+                        labels = {
+                            "psu": "PSU",
+                            "datalogger": "Datalogger",
+                            "chamber": "Chamber",
+                            "power_meter": "Power Meter",
+                        }
+                        connected_list = "\n".join(
+                            f"- {labels[key]}" for key in enabled_instruments
+                        )
+                        mode_text = "\n\n(Simulation Mode)" if bool(self.settings.get("simulation_mode", True)) else ""
+                        messagebox.showinfo(
+                            "Connection Successful",
+                            "Connection Successful!\n\n"
+                            "All enabled instruments are connected and ready.\n"
+                            f"{connected_list}"
+                            f"{mode_text}",
+                        )
+            finally:
+                self._connecting = False
+                self.setup_panel.set_connecting_state(False)
+                if not self.engine.is_running:
+                    self.setup_panel.set_running_state(False)
+                    self.chk_sim.configure(state="normal")
+                    self._update_sim_speed_state()
         elif evt == "connect_err":
-            self.setup_panel.btn_connect.configure(state="normal", text="Connect")
-            self._connected_signature = None
-            self.lbl_status.configure(text=" STATUS: CONNECTION ERROR ", bg="#C62828")
-            self.monitor_panel.append_log("CONNECT", "ERROR", payload, "ERROR")
-            messagebox.showerror("Connection Error", payload)
+            try:
+                self._connected_signature = None
+                self.setup_panel.update_connection_indicators({})
+                self.lbl_status.configure(text=" STATUS: CONNECTION ERROR ", bg="#C62828")
+                self.monitor_panel.append_log("CONNECT", "ERROR", payload, "ERROR")
+                messagebox.showerror("Connection Error", payload)
+            finally:
+                self._connecting = False
+                self.setup_panel.set_connecting_state(False)
+                if not self.engine.is_running:
+                    self.setup_panel.set_running_state(False)
+                    self.chk_sim.configure(state="normal")
+                    self._update_sim_speed_state()
         elif evt == "finished":
             summary: TestSummary = payload
             self.total_timer_var.set(format_hms(summary.total_duration_s))
@@ -355,6 +377,8 @@ class SurfaceTempDashboardApp:
             self._current_phase = None
             self._active_sim_speed = 1.0
             self.phase_label_var.set("CURRENT PHASE")
+            self._connecting = False
+            self.setup_panel.set_connecting_state(False)
             self.setup_panel.set_running_state(False)
             self.chk_sim.configure(state="normal")
             self._update_sim_speed_state()
@@ -369,25 +393,31 @@ class SurfaceTempDashboardApp:
                 )
 
     def _handle_connect(self) -> None:
+        if self._connecting or self.engine.is_running:
+            return
         try:
             self.settings["simulation_mode"] = bool(self.sim_mode_var.get())
             self.setup_panel.apply_to_settings()
+            sim_mode = bool(self.sim_mode_var.get())
+            self.settings["simulation_mode"] = sim_mode
+            self.engine.settings = self.settings
+            self.engine.sim_speed = self._get_selected_sim_speed()
             self.settings["datalogger"]["auto_sense_channels"] = bool(self.setup_panel.dl_autosense_var.get())
             self.settings_mgr.save()
         except ValueError as exc:
             messagebox.showerror("Invalid Settings", f"Please check the numeric setting values: {exc}")
             return
 
-        btn = self.setup_panel.btn_connect
-        if str(btn.cget("state")) == "disabled":
-            return
-        btn.configure(state="disabled", text="Connecting...")
+        self._connecting = True
+        self.setup_panel.set_connecting_state(True)
+        self.chk_sim.configure(state="disabled")
+        self.cmb_sim_speed.configure(state="disabled")
         self.setup_panel.update_connection_indicators(None)
         self._connected_signature = self._connection_signature()
 
         def _worker():
             try:
-                info = self.engine.connect_and_verify(raise_on_error=False)
+                info = self.engine.connect_and_verify(raise_on_error=False, simulation_mode=sim_mode)
                 self._enqueue_engine_event("connect_done", info)
             except Exception as exc:
                 self._enqueue_engine_event("connect_err", str(exc))
@@ -395,9 +425,17 @@ class SurfaceTempDashboardApp:
         threading.Thread(target=_worker, daemon=True).start()
 
     def _handle_start(self) -> None:
+        if self._connecting:
+            messagebox.showwarning("Connecting", "Please wait for the connection to finish.")
+            return
         try:
             self.settings["simulation_mode"] = bool(self.sim_mode_var.get())
             self.setup_panel.apply_to_settings()
+            sim_mode = bool(self.sim_mode_var.get())
+            self.settings["simulation_mode"] = sim_mode
+            self.engine.settings = self.settings
+            self._active_sim_speed = self._get_selected_sim_speed()
+            self.engine.sim_speed = self._active_sim_speed
             self.settings_mgr.save()
         except ValueError as exc:
             messagebox.showerror("Invalid Settings", f"Please check the numeric setting values: {exc}")
@@ -426,8 +464,6 @@ class SurfaceTempDashboardApp:
         self.setup_panel.set_running_state(True)
         self.chk_sim.configure(state="disabled")
         self.cmb_sim_speed.configure(state="disabled")
-        self._active_sim_speed = self._get_selected_sim_speed()
-        self.engine.sim_speed = self._active_sim_speed
         now = time.monotonic()
         self._test_start_mono = now
         self._phase_start_mono = now

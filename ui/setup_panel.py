@@ -655,14 +655,18 @@ class SetupPanel(ttk.Frame):
             if device_status is None:
                 if enabled.get(key, False):
                     lbl.configure(text=f"● {label}: --", fg="#64748B")
-                    lbl.grid()
                 else:
-                    lbl.grid_remove()
+                    lbl.configure(text=f"● {label}: OFF", fg="#94A3B8")
+                lbl.grid()
                 continue
 
             entry = device_status.get(key)
             if entry is None:
-                lbl.grid_remove()
+                if enabled.get(key, False):
+                    lbl.configure(text=f"● {label}: ERR", fg="#DC2626")
+                else:
+                    lbl.configure(text=f"● {label}: OFF", fg="#94A3B8")
+                lbl.grid()
             elif entry.get("ok"):
                 lbl.configure(text=f"● {label}: OK", fg="#15803D")
                 lbl.grid()
@@ -712,18 +716,44 @@ class SetupPanel(ttk.Frame):
         self.ent_steps.configure(state="normal" if self.multi_step_var.get() else "disabled")
         self.on_settings_changed()
 
+    def set_connecting_state(self, connecting: bool) -> None:
+        state_val = "disabled" if connecting else "normal"
+        for w in self._lockable_widgets:
+            try:
+                if isinstance(w, SafeCombobox):
+                    w.configure(state="disabled" if connecting else "readonly")
+                else:
+                    w.configure(state=state_val)
+            except tk.TclError:
+                pass
+        if not connecting:
+            self._update_chamber_state()
+            self._update_pm_state()
+            self._update_power_mode_ui()
+            self._sync_psu_output_state(running=False)
+        self.btn_connect.configure(
+            state="disabled" if connecting else "normal",
+            text="Connecting..." if connecting else "Connect",
+        )
+        self.btn_refresh_addresses.configure(state="disabled" if connecting else "normal")
+        self.btn_start.configure(state="disabled" if connecting else "normal")
+
     def set_running_state(self, running: bool) -> None:
         state_val = "disabled" if running else "normal"
         for w in self._lockable_widgets:
-            if isinstance(w, SafeCombobox):
-                w.configure(state="disabled" if running else "readonly")
-            else:
-                w.configure(state=state_val)
+            try:
+                if isinstance(w, SafeCombobox):
+                    w.configure(state="disabled" if running else "readonly")
+                else:
+                    w.configure(state=state_val)
+            except tk.TclError:
+                pass
         if not running:
             self._update_chamber_state()
             self._update_pm_state()
             self._update_power_mode_ui()
             self._sync_psu_output_state(running=False)
+            self.btn_connect.configure(state="normal", text="Connect")
         self.btn_refresh_addresses.configure(state="disabled" if running else "normal")
         self.btn_start.configure(state="disabled" if running else "normal")
         self.btn_estop.configure(state="normal" if running else "disabled")
