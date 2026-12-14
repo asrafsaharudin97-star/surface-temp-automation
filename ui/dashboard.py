@@ -5,6 +5,7 @@ import sys
 import threading
 import time
 import tkinter as tk
+import traceback
 from pathlib import Path
 from tkinter import messagebox, ttk
 from typing import Any, Optional, Union
@@ -222,6 +223,14 @@ class SurfaceTempDashboardApp:
                     self.phase_timer_var.set(format_hms((now - self._phase_start_mono) * speed))
             self.root.after(100, self._poll_events)
 
+    def _restore_post_connect_ui(self) -> None:
+        self._connecting = False
+        self.setup_panel.set_connecting_state(False)
+        if not self.engine.is_running:
+            self.setup_panel.set_running_state(False)
+            self.chk_sim.configure(state="normal")
+            self._update_sim_speed_state()
+
     def _dispatch_event(self, evt: str, payload: Any) -> None:
         if evt == "log":
             self.monitor_panel.append_log(
@@ -312,10 +321,19 @@ class SurfaceTempDashboardApp:
                         f"- {device_status.get(k, {}).get('label', k)}: {msg}"
                         for k, msg in errors.items()
                     ]
+                    self._restore_post_connect_ui()
                     messagebox.showerror("Connection Error", "Failed to connect:\n\n" + "\n".join(err_lines))
                 else:
                     self.setup_panel.refresh_channel_summary()
                     self._save_settings()
+                    dl = self.settings["datalogger"]
+                    ch = self.settings["chamber"]
+                    self.monitor_panel.reset_for_new_test(
+                        ambient_ch=dl["ambient_channel"],
+                        uut_labels=dl["uut_channels"],
+                        use_chamber=bool(ch["use_chamber"]),
+                        chamber_sp=float(ch["setpoint_c"]),
+                    )
                     self.lbl_status.configure(text=" STATUS: CONNECTED & VERIFIED ", bg="#2E7D32")
                     enabled_instruments = ["psu", "datalogger"]
                     if bool(self.settings["chamber"].get("use_chamber", False)):
@@ -330,6 +348,7 @@ class SurfaceTempDashboardApp:
                             for key in enabled_instruments
                         )
                     )
+                    self._restore_post_connect_ui()
                     if all_enabled_connected:
                         labels = {
                             "psu": "PSU",
@@ -348,27 +367,24 @@ class SurfaceTempDashboardApp:
                             f"{connected_list}"
                             f"{mode_text}",
                         )
+            except Exception as exc:
+                traceback.print_exc()
+                self.monitor_panel.append_log("CONNECT", "ERROR", f"Post-connect UI error: {exc}", "ERROR")
             finally:
-                self._connecting = False
-                self.setup_panel.set_connecting_state(False)
-                if not self.engine.is_running:
-                    self.setup_panel.set_running_state(False)
-                    self.chk_sim.configure(state="normal")
-                    self._update_sim_speed_state()
+                self._restore_post_connect_ui()
         elif evt == "connect_err":
             try:
                 self._connected_signature = None
                 self.setup_panel.update_connection_indicators({})
                 self.lbl_status.configure(text=" STATUS: CONNECTION ERROR ", bg="#C62828")
                 self.monitor_panel.append_log("CONNECT", "ERROR", payload, "ERROR")
+                self._restore_post_connect_ui()
                 messagebox.showerror("Connection Error", payload)
+            except Exception as exc:
+                traceback.print_exc()
+                self.monitor_panel.append_log("CONNECT", "ERROR", f"Post-connect UI error: {exc}", "ERROR")
             finally:
-                self._connecting = False
-                self.setup_panel.set_connecting_state(False)
-                if not self.engine.is_running:
-                    self.setup_panel.set_running_state(False)
-                    self.chk_sim.configure(state="normal")
-                    self._update_sim_speed_state()
+                self._restore_post_connect_ui()
         elif evt == "finished":
             summary: TestSummary = payload
             self.total_timer_var.set(format_hms(summary.total_duration_s))

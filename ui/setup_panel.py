@@ -718,25 +718,28 @@ class SetupPanel(ttk.Frame):
 
     def set_connecting_state(self, connecting: bool) -> None:
         state_val = "disabled" if connecting else "normal"
-        for w in self._lockable_widgets:
-            try:
-                if isinstance(w, SafeCombobox):
-                    w.configure(state="disabled" if connecting else "readonly")
-                else:
-                    w.configure(state=state_val)
-            except tk.TclError:
-                pass
-        if not connecting:
-            self._update_chamber_state()
-            self._update_pm_state()
-            self._update_power_mode_ui()
-            self._sync_psu_output_state(running=False)
-        self.btn_connect.configure(
-            state="disabled" if connecting else "normal",
-            text="Connecting..." if connecting else "Connect",
-        )
-        self.btn_refresh_addresses.configure(state="disabled" if connecting else "normal")
-        self.btn_start.configure(state="disabled" if connecting else "normal")
+        try:
+            for w in self._lockable_widgets:
+                try:
+                    if isinstance(w, SafeCombobox):
+                        w.configure(state="disabled" if connecting else "readonly")
+                    else:
+                        w.configure(state=state_val)
+                except tk.TclError:
+                    pass
+            if not connecting:
+                self._update_chamber_state()
+                self._update_pm_state()
+                self._update_power_mode_ui()
+                self._sync_psu_output_state(running=False)
+                self.btn_estop.configure(state="disabled")
+        finally:
+            self.btn_connect.configure(
+                state="disabled" if connecting else "normal",
+                text="Connecting..." if connecting else "Connect",
+            )
+            self.btn_refresh_addresses.configure(state="disabled" if connecting else "normal")
+            self.btn_start.configure(state="disabled" if connecting else "normal")
 
     def set_running_state(self, running: bool) -> None:
         state_val = "disabled" if running else "normal"
