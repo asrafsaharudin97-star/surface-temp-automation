@@ -1,0 +1,3 @@
+APP_DEVELOPER = "Muhammad Asraf"
+APP_VERSION = "v1.0.0"
+APP_VERSION_DATE = "14 Dec 2026"
