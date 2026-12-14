@@ -48,18 +48,22 @@ class KeysightPSU:
         if pyvisa is None:
             raise RuntimeError("pyvisa tidak dipasang. Jalankan: pip install pyvisa")
 
-        self._rm = pyvisa.ResourceManager()
-        self._inst = self._rm.open_resource(self.gpib_address)
-        self._inst.timeout = 5000
-        idn = self._query_with_retry("*IDN?")
-        if "E3633" in idn.upper():
-            self.model = "Keysight E3633A"
-            self.channel = "OUT1"
-        elif not self.is_dual_output_model(self.model):
-            self.channel = "OUT1"
-        self._select_channel_if_needed()
-        self.connected = True
-        return idn
+        try:
+            self._rm = pyvisa.ResourceManager()
+            self._inst = self._rm.open_resource(self.gpib_address)
+            self._inst.timeout = 5000
+            idn = self._query_with_retry("*IDN?")
+            if "E3633" in idn.upper():
+                self.model = "Keysight E3633A"
+                self.channel = "OUT1"
+            elif not self.is_dual_output_model(self.model):
+                self.channel = "OUT1"
+            self._select_channel_if_needed()
+            self.connected = True
+            return idn
+        except Exception:
+            self.disconnect()
+            raise
 
     def disconnect(self) -> None:
         self.output_off()
@@ -68,7 +72,13 @@ class KeysightPSU:
                 self._inst.close()
             except Exception:
                 pass
+        if not self.simulation and self._rm is not None:
+            try:
+                self._rm.close()
+            except Exception:
+                pass
         self._inst = None
+        self._rm = None
         self.connected = False
 
     def _select_channel_if_needed(self) -> None:
@@ -76,6 +86,8 @@ class KeysightPSU:
             self._write_with_retry(f"INST:SEL {self.channel}")
 
     def _query_with_retry(self, cmd: str) -> str:
+        if self._inst is None:
+            raise ConnectionError("PSU GPIB is not connected")
         last_err = None
         for _ in range(self.retry_count):
             try:
@@ -86,6 +98,8 @@ class KeysightPSU:
         raise ConnectionError(f"PSU GPIB query failed ({cmd}): {last_err}")
 
     def _write_with_retry(self, cmd: str) -> None:
+        if self._inst is None:
+            raise ConnectionError("PSU GPIB is not connected")
         last_err = None
         for _ in range(self.retry_count):
             try:

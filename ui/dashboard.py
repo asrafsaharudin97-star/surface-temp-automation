@@ -1,3 +1,4 @@
+import datetime
 import os
 import queue
 import subprocess
@@ -8,11 +9,12 @@ import tkinter as tk
 import traceback
 from pathlib import Path
 from tkinter import messagebox, ttk
-from typing import Any, Optional, Union
+from typing import Any, Optional, Tuple, Union
 
 from config.settings_manager import SettingsManager
 from core.models import TestSummary
 from core.test_engine import SurfaceTempTestEngine
+from drivers.simulator import LabSimulator
 from reporting.exporter import format_hms
 from ui.monitoring_panel import MonitoringPanel
 from ui.setup_panel import SetupPanel
@@ -44,6 +46,7 @@ class SurfaceTempDashboardApp:
         self._connecting: bool = False
         self.sim_mode_var = tk.BooleanVar(value=bool(self.settings.get("simulation_mode", True)))
         self.sim_speed_var = tk.StringVar(value="1x")
+        self.sim_fault_var = tk.StringVar(value="Normal")
         self._active_sim_speed: float = 1.0
         self.total_timer_var = tk.StringVar(value="00:00:00")
         self.phase_timer_var = tk.StringVar(value="00:00:00")
@@ -83,7 +86,21 @@ class SurfaceTempDashboardApp:
         self.cmb_sim_speed = SafeCombobox(
             sub_row, textvariable=self.sim_speed_var, values=("1x", "10x", "60x", "120x"), state="readonly", width=5
         )
-        self.cmb_sim_speed.pack(side="left", padx=(3, 12))
+        self.cmb_sim_speed.pack(side="left", padx=(3, 8))
+
+        tk.Label(sub_row, text="Fault:", bg="#FFFFFF", fg="#334155", font=("Segoe UI", 8)).pack(side="left")
+        self.cmb_sim_fault = SafeCombobox(
+            sub_row,
+            textvariable=self.sim_fault_var,
+            values=tuple(LabSimulator.FAULT_SCENARIOS.keys()),
+            state="readonly",
+            width=20,
+        )
+        self.cmb_sim_fault.pack(side="left", padx=(3, 12))
+        ToolTip(
+            self.cmb_sim_fault,
+            "Simulation fault scenario to inject after main power startup (ignored when Simulation Mode is OFF).",
+        )
 
         self.lbl_status = tk.Label(
             sub_row,
@@ -133,7 +150,11 @@ class SurfaceTempDashboardApp:
         self.monitor_panel = MonitoringPanel(main_pane, on_open_folder=self._open_report_folder)
         self.monitor_panel.pack(side="left", fill="both", expand=True)
 
-        self.monitor_panel.append_log("SYSTEM", "INIT", "Surface Temperature Test Automation v3.29 application is ready.")
+        self.monitor_panel.append_log(
+            datetime.datetime.now().strftime("%H:%M:%S"),
+            "INIT",
+            "Surface Temperature Test Automation v3.29 application is ready.",
+        )
         self._update_sim_speed_state()
         self._update_phase_timer_visibility()
 
@@ -154,12 +175,18 @@ class SurfaceTempDashboardApp:
 
     def _update_sim_speed_state(self) -> None:
         enabled = bool(self.sim_mode_var.get()) and not self.engine.is_running and not self._connecting
-        self.cmb_sim_speed.configure(state="readonly" if enabled else "disabled")
+        state = "readonly" if enabled else "disabled"
+        self.cmb_sim_speed.configure(state=state)
+        self.cmb_sim_fault.configure(state=state)
 
     def _on_sim_toggle(self) -> None:
-        self.settings["simulation_mode"] = bool(self.sim_mode_var.get())
+        sim_enabled = bool(self.sim_mode_var.get())
+        self.settings["simulation_mode"] = sim_enabled
         self.engine.settings = self.settings
         self.engine.sim_speed = self._get_selected_sim_speed()
+        if not sim_enabled:
+            self.sim_fault_var.set("Normal")
+            self.engine.sim_fault_scenario = "Normal"
         self._save_settings()
         self._update_sim_speed_state()
         if not self.engine.is_running and not self._connecting:
@@ -195,14 +222,22 @@ class SurfaceTempDashboardApp:
         else:
             self.phase_timer_box.pack_forget()
 
+    def _log_ui_error(self, tag: str, message: str) -> None:
+        self.monitor_panel.append_log(
+            datetime.datetime.now().strftime("%H:%M:%S"),
+            tag,
+            message,
+            "ERROR",
+        )
+
     def _save_settings(self) -> None:
         try:
             self.setup_panel.apply_to_settings()
             self.settings["simulation_mode"] = bool(self.sim_mode_var.get())
             self.settings_mgr.save()
             self._update_phase_timer_visibility()
-        except Exception:
-            pass
+        except Exception as exc:
+            self._log_ui_error("SETTINGS", f"Failed to save settings: {exc}")
 
     def _enqueue_engine_event(self, event_type: str, payload: Any) -> None:
         self.event_queue.put((event_type, payload))
@@ -211,7 +246,11 @@ class SurfaceTempDashboardApp:
         try:
             while True:
                 evt, payload = self.event_queue.get_nowait()
-                self._dispatch_event(evt, payload)
+                try:
+                    self._dispatch_event(evt, payload)
+                except Exception as exc:
+                    traceback.print_exc()
+                    self._log_ui_error("UI", f"Error handling event '{evt}': {exc}")
         except queue.Empty:
             pass
         finally:
@@ -277,8 +316,7 @@ class SurfaceTempDashboardApp:
             self.phase_timer_var.set(format_hms((now - self._phase_start_mono) * speed))
             self.monitor_panel.update_sample(rec, payload.get("r_initial"))
         elif evt == "alert":
-            if payload["severity"] == "ABORT":
-                messagebox.showerror(f"AUTO-ABORT ({payload['code']})", payload["message"])
+            pass
         elif evt == "device_status":
             self.setup_panel.update_connection_indicators(payload)
         elif evt == "connect_done":
@@ -400,12 +438,28 @@ class SurfaceTempDashboardApp:
             self._update_sim_speed_state()
             if summary.txt_path and Path(summary.txt_path).exists():
                 self.monitor_panel.set_report_preview(Path(summary.txt_path).read_text(encoding="utf-8"))
-            if summary.termination_status.startswith("EMERGENCY STOP"):
+            report_folder = (
+                str(Path(summary.txt_path).parent)
+                if summary.txt_path
+                else str(self.settings_mgr.get_report_dir())
+            )
+            duration_str = format_hms(summary.total_duration_s)
+            if summary.termination_status.startswith("COMPLETED"):
+                messagebox.showinfo(
+                    "Test Complete",
+                    f"Sample ID: {summary.sample_id}\n"
+                    f"Duration: {duration_str}\n"
+                    f"Reports saved to:\n{report_folder}",
+                )
+            else:
+                reason = summary.termination_status
+                if summary.safety_events:
+                    reason = f"{reason}\n\nDetail: {summary.safety_events[-1]}"
                 messagebox.showwarning(
-                    "Emergency Stop",
-                    "Test stopped by Tester (EMERGENCY STOP).\n"
+                    "Test Aborted",
+                    f"Reason: {reason}\n\n"
                     "PSU output has been turned OFF.\n"
-                    "Partial evidence reports (.csv, .png, .txt) have been saved.",
+                    f"Partial evidence reports (.csv, .png, .txt) saved to:\n{report_folder}",
                 )
 
     def _handle_connect(self) -> None:
@@ -428,6 +482,7 @@ class SurfaceTempDashboardApp:
         self.setup_panel.set_connecting_state(True)
         self.chk_sim.configure(state="disabled")
         self.cmb_sim_speed.configure(state="disabled")
+        self.cmb_sim_fault.configure(state="disabled")
         self.setup_panel.update_connection_indicators(None)
         self._connected_signature = self._connection_signature()
 
@@ -452,8 +507,10 @@ class SurfaceTempDashboardApp:
             self.engine.settings = self.settings
             self._active_sim_speed = self._get_selected_sim_speed()
             self.engine.sim_speed = self._active_sim_speed
+            self.engine.sim_fault_scenario = self.sim_fault_var.get() if sim_mode else "Normal"
             self.settings_mgr.save()
         except ValueError as exc:
+            self._log_ui_error("SETTINGS", f"Invalid numeric setting: {exc}")
             messagebox.showerror("Invalid Settings", f"Please check the numeric setting values: {exc}")
             return
 
@@ -465,6 +522,15 @@ class SurfaceTempDashboardApp:
         if self._connected_signature != self._connection_signature():
             # Settings changed since last connect: force a fresh reconnect on START
             self.engine.disconnect_all()
+
+        while True:
+            try:
+                self.event_queue.get_nowait()
+            except queue.Empty:
+                break
+
+        if sim_mode:
+            self.engine.sim.reset()
 
         dl = self.settings["datalogger"]
         self.monitor_panel.reset_for_new_test(
@@ -480,6 +546,7 @@ class SurfaceTempDashboardApp:
         self.setup_panel.set_running_state(True)
         self.chk_sim.configure(state="disabled")
         self.cmb_sim_speed.configure(state="disabled")
+        self.cmb_sim_fault.configure(state="disabled")
         now = time.monotonic()
         self._test_start_mono = now
         self._phase_start_mono = now
@@ -500,6 +567,7 @@ class SurfaceTempDashboardApp:
             else:
                 subprocess.Popen(["xdg-open", str(folder)])
         except Exception as exc:
+            self._log_ui_error("UI", f"Failed to open report folder: {exc}")
             messagebox.showinfo("Report Folder", f"Report location:\n{folder}\n({exc})")
 
     def _on_close_window(self) -> None:

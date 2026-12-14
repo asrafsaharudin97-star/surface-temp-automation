@@ -38,13 +38,17 @@ class YokogawaPowerMeter:
         if pyvisa is None:
             raise RuntimeError("pyvisa tidak dipasang. Jalankan: pip install pyvisa")
 
-        self._rm = pyvisa.ResourceManager()
-        self._inst = self._rm.open_resource(self.gpib_address)
-        self._inst.timeout = 5000
-        idn = self._query_with_retry("*IDN?")
-        self._configure_numeric_items()
-        self.connected = True
-        return idn
+        try:
+            self._rm = pyvisa.ResourceManager()
+            self._inst = self._rm.open_resource(self.gpib_address)
+            self._inst.timeout = 5000
+            idn = self._query_with_retry("*IDN?")
+            self._configure_numeric_items()
+            self.connected = True
+            return idn
+        except Exception:
+            self.disconnect()
+            raise
 
     def disconnect(self) -> None:
         if not self.simulation and self._inst is not None:
@@ -52,7 +56,13 @@ class YokogawaPowerMeter:
                 self._inst.close()
             except Exception:
                 pass
+        if not self.simulation and self._rm is not None:
+            try:
+                self._rm.close()
+            except Exception:
+                pass
         self._inst = None
+        self._rm = None
         self.connected = False
 
     def _configure_numeric_items(self) -> None:
@@ -68,6 +78,8 @@ class YokogawaPowerMeter:
             self._write_with_retry(":NUMERIC:NORMAL:ITEM3 P,1")
 
     def _query_with_retry(self, cmd: str) -> str:
+        if self._inst is None:
+            raise ConnectionError("Power Meter GPIB is not connected")
         last_err = None
         for _ in range(self.retry_count):
             try:
@@ -78,6 +90,8 @@ class YokogawaPowerMeter:
         raise ConnectionError(f"Power Meter GPIB query failed ({cmd}): {last_err}")
 
     def _write_with_retry(self, cmd: str) -> None:
+        if self._inst is None:
+            raise ConnectionError("Power Meter GPIB is not connected")
         last_err = None
         for _ in range(self.retry_count):
             try:
@@ -99,4 +113,6 @@ class YokogawaPowerMeter:
             raw = self._query_with_retry(":NUMERIC:NORMAL:VALUE?")
 
         vals = [float(x) for x in raw.split(",")[:3]]
+        if len(vals) < 3:
+            raise ValueError(f"Unexpected Power Meter response: {raw!r}")
         return round(vals[0], 4), round(vals[1], 4), round(vals[2], 4)

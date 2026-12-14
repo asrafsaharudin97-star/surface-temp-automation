@@ -43,7 +43,7 @@
     "power_mode": "CV",
     "target_power_w": 12.5,
     "target_voltage_v": 12.5,
-    "multi_step_enabled": false,
+    "multi_step_enabled": true,
     "steps": [
       5.0,
       10.0,

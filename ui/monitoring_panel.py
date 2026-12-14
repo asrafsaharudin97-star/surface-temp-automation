@@ -1,6 +1,7 @@
+from collections import deque
 import tkinter as tk
 from tkinter import ttk
-from typing import Callable, Dict, List, Optional
+from typing import Callable, Deque, Dict, List, Optional, Tuple
 
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
 from matplotlib.figure import Figure
@@ -25,19 +26,18 @@ class MonitoringPanel(ttk.Frame):
     Right Live Monitoring & Telemetry Panel (v3.29):
     - Open Report Folder button in the Live Monitoring header area
     - KPI Telemetry Cards
-    - Tabs: Live Graph (fast set_data updates), Data Table / CSV (200-row rolling cap), Report Preview
-    - Compact System Log Console (3-4 lines, auto-scroll, 500-line rolling cap, Expand & Clear)
+    - Tabs: Live Graph (fast set_data updates), Data Table / CSV (200-row rolling cap), Report Preview, System Log (RAM-only, 1000-line cap)
     """
 
     MAX_TABLE_ROWS = 200
-    MAX_LOG_LINES = 500
+    MAX_LOG_LINES = 1000
     COLORS = list(UUT_COLORS)
 
     def __init__(self, parent: tk.Widget, on_open_folder: Callable[[], None]):
         super().__init__(parent)
         self.on_open_folder = on_open_folder
-        self._log_expanded = False
-        self._log_count = 0
+        self._log_entries: Deque[Tuple[str, str]] = deque(maxlen=self.MAX_LOG_LINES)
+        self._error_count = 0
 
         # Live graph state (pre-allocated lines for fast set_data() without full redraw)
         self._times_min: List[float] = []
@@ -150,24 +150,22 @@ class MonitoringPanel(ttk.Frame):
         self.txt_report.pack(side="left", fill="both", expand=True)
         rsb.pack(side="right", fill="y")
 
-        # ---- COMPACT SYSTEM LOG & EVENT CONSOLE (3-4 lines, auto-scroll) ----
-        self.log_frame = tk.Frame(self, bg="#1E293B")
-        self.log_frame.pack(fill="x", padx=6, pady=(0, 6))
+        # Tab 4: System Log (RAM-only, 1000-line rolling cap)
+        self.tab_log = ttk.Frame(self.notebook)
+        self.notebook.add(self.tab_log, text="System Log")
 
-        log_hdr = tk.Frame(self.log_frame, bg="#1B365D")
-        log_hdr.pack(fill="x")
+        log_bar = tk.Frame(self.tab_log, bg="#1B365D", padx=6, pady=4)
+        log_bar.pack(fill="x")
         tk.Label(
-            log_hdr,
-            text="SYSTEM LOG & EVENT CONSOLE",
+            log_bar,
+            text="SYSTEM LOG (IN-MEMORY ONLY)",
             bg="#1B365D",
             fg="white",
             font=("Segoe UI", 8, "bold"),
-            padx=8,
-            pady=3,
         ).pack(side="left")
 
         btn_clear = tk.Button(
-            log_hdr,
+            log_bar,
             text="Clear",
             bg="#334155",
             fg="white",
@@ -177,37 +175,36 @@ class MonitoringPanel(ttk.Frame):
             cursor="hand2",
             command=self.clear_log,
         )
-        btn_clear.pack(side="right", padx=4, pady=2)
-        ToolTip(btn_clear, "Clear the System Log console display.")
+        btn_clear.pack(side="right", padx=(6, 0))
+        ToolTip(btn_clear, "Clear the in-memory System Log console.")
 
-        self.btn_expand = tk.Button(
-            log_hdr,
-            text="^ Expand",
-            bg="#334155",
-            fg="white",
-            font=("Segoe UI", 8),
-            relief="flat",
-            padx=8,
-            cursor="hand2",
-            command=self.toggle_log_expand,
+        self.errors_only_var = tk.BooleanVar(value=False)
+        chk_errors = ttk.Checkbutton(
+            log_bar,
+            text="Errors Only",
+            variable=self.errors_only_var,
+            command=self._refresh_log_view,
         )
-        self.btn_expand.pack(side="right", padx=2, pady=2)
-        ToolTip(self.btn_expand, "Expand or collapse the System Log console height.")
+        chk_errors.pack(side="right", padx=6)
 
+        log_body = ttk.Frame(self.tab_log)
+        log_body.pack(fill="both", expand=True)
         self.txt_log = tk.Text(
-            self.log_frame,
-            height=4,  # Compact 3-4 lines default
+            log_body,
             bg="#0F172A",
             fg="#E2E8F0",
-            font=("Consolas", 8),
+            font=("Consolas", 9),
             relief="flat",
             state="disabled",
             wrap="word",
         )
+        lsb = ttk.Scrollbar(log_body, orient="vertical", command=self.txt_log.yview)
+        self.txt_log.configure(yscrollcommand=lsb.set)
         self.txt_log.tag_configure("INFO", foreground="#E2E8F0")
-        self.txt_log.tag_configure("WARNING", foreground="#FBBF24")
+        self.txt_log.tag_configure("WARN", foreground="#FBBF24")
         self.txt_log.tag_configure("ERROR", foreground="#F87171")
-        self.txt_log.pack(fill="x", padx=4, pady=4)
+        self.txt_log.pack(side="left", fill="both", expand=True)
+        lsb.pack(side="right", fill="y")
 
     def _make_card(self, parent: ttk.Frame, col: int, title: str, var: tk.StringVar) -> None:
         card = tk.Frame(parent, bg="white", highlightbackground="#CBD5E1", highlightthickness=1, padx=6, pady=4)
@@ -242,7 +239,10 @@ class MonitoringPanel(ttk.Frame):
         self._amb_vals = []
         self._uut_vals = {ch: [] for ch in uut_labels}
         self._lines = {}
+        self._setpoint_line = None
         self._power_vline = None
+        self._error_count = 0
+        self._update_log_tab_title()
 
         self.var_amb_init.set("-- °C")
         self.var_chamber.set(f"-- °C (SP: {chamber_sp:.1f})" if use_chamber else "OFF (Bench)")
@@ -254,6 +254,7 @@ class MonitoringPanel(ttk.Frame):
             self.tree.delete(item)
 
         self._init_empty_axes()
+        self.ax.autoscale(enable=True, axis="both")
         sorted_channels = sort_channels(uut_labels.keys())
         sorted_uut_items = [
             (channel, uut_labels[channel])
@@ -283,6 +284,7 @@ class MonitoringPanel(ttk.Frame):
                 chamber_sp, linestyle="--", color="#2E86C1", linewidth=1.2, label=f"Setpoint ({chamber_sp:.1f}°C)"
             )
         self._update_legend()
+        self.notebook.select(self.tab_graph)
         self.canvas.draw_idle()
 
     def mark_power_started(self, elapsed_s: float) -> None:
@@ -328,12 +330,47 @@ class MonitoringPanel(ttk.Frame):
 
         # 2. Fast Live Graph Update via set_data() (no full redraw)
         self._times_min.append(rec.elapsed_s / 60.0)
-        self._amb_vals.append(rec.ambient_temp_c)
+        amb_val = float("nan") if rec.ambient_temp_c is None else rec.ambient_temp_c
+        self._amb_vals.append(amb_val)
+        if "AMBIENT" not in self._lines:
+            amb_line, = self.ax.plot(
+                [], [],
+                label=f"{self._ambient_ch} (Ambient)",
+                color=AMBIENT_COLOR,
+                linewidth=AMBIENT_LINEWIDTH,
+                zorder=AMBIENT_ZORDER,
+            )
+            self._lines["AMBIENT"] = amb_line
         self._lines["AMBIENT"].set_data(self._times_min, self._amb_vals)
+
+        legend_dirty = False
+        prior_count = len(self._times_min) - 1
+        for ch in rec.uut_temps_c:
+            if ch.upper() == "CH01":
+                continue
+            if ch not in self._uut_vals:
+                self._uut_vals[ch] = [float("nan")] * prior_count
+            if ch not in self._lines:
+                idx = len([k for k in self._lines if k != "AMBIENT"])
+                lbl = self._uut_labels.get(ch, ch)
+                line, = self.ax.plot(
+                    [], [],
+                    label=f"{ch} ({lbl})",
+                    color=self.COLORS[idx % len(self.COLORS)],
+                    linewidth=UUT_LINEWIDTH,
+                    zorder=UUT_ZORDER,
+                )
+                self._lines[ch] = line
+                legend_dirty = True
+
         for ch in self._uut_vals:
-            self._uut_vals[ch].append(rec.uut_temps_c.get(ch))
+            raw_t = rec.uut_temps_c.get(ch)
+            self._uut_vals[ch].append(float("nan") if raw_t is None else raw_t)
             if ch in self._lines:
                 self._lines[ch].set_data(self._times_min, self._uut_vals[ch])
+
+        if legend_dirty:
+            self._update_legend()
         self.ax.relim()
         self.ax.autoscale_view()
         self.canvas.draw_idle()
@@ -361,28 +398,56 @@ class MonitoringPanel(ttk.Frame):
         )
         self.tree.yview_moveto(1.0)
 
-    def append_log(self, timestamp: str, tag: str, message: str, level: str = "INFO") -> None:
-        line = f"{timestamp} [{tag}] {message}\n"
+    def _normalize_log_level(self, level: str) -> str:
+        lvl = (level or "INFO").upper()
+        if lvl == "ERROR":
+            return "ERROR"
+        if lvl in ("WARN", "WARNING"):
+            return "WARN"
+        return "INFO"
+
+    def _update_log_tab_title(self) -> None:
+        title = (
+            "System Log"
+            if self._error_count == 0
+            else f"System Log ({self._error_count} Error{'s' if self._error_count != 1 else ''})"
+        )
+        self.notebook.tab(self.tab_log, text=title)
+
+    def _refresh_log_view(self) -> None:
+        errors_only = bool(self.errors_only_var.get())
         self.txt_log.configure(state="normal")
-        self.txt_log.insert("end", line, level if level in ("INFO", "WARNING", "ERROR") else "INFO")
-        self._log_count += 1
-        # Rolling window cap: max 500 lines
-        if self._log_count > self.MAX_LOG_LINES:
-            self.txt_log.delete("1.0", "2.0")
-            self._log_count -= 1
+        self.txt_log.delete("1.0", "end")
+        for lvl, line in self._log_entries:
+            if not errors_only or lvl == "ERROR":
+                self.txt_log.insert("end", line, lvl)
         self.txt_log.see("end")
         self.txt_log.configure(state="disabled")
 
+    def append_log(self, timestamp: str, tag: str, message: str, level: str = "INFO") -> None:
+        lvl = self._normalize_log_level(level)
+        line = f"{timestamp} [{lvl}] [{tag}] {message}\n"
+        self._log_entries.append((lvl, line))
+        if lvl == "ERROR":
+            self._error_count += 1
+            self._update_log_tab_title()
+
+        if not self.errors_only_var.get() or lvl == "ERROR":
+            self.txt_log.configure(state="normal")
+            self.txt_log.insert("end", line, lvl)
+            line_count = int(self.txt_log.index("end-1c").split(".")[0])
+            if line_count > self.MAX_LOG_LINES:
+                self.txt_log.delete("1.0", f"{line_count - self.MAX_LOG_LINES + 1}.0")
+            self.txt_log.see("end")
+            self.txt_log.configure(state="disabled")
+
     def clear_log(self) -> None:
+        self._log_entries.clear()
+        self._error_count = 0
+        self._update_log_tab_title()
         self.txt_log.configure(state="normal")
         self.txt_log.delete("1.0", "end")
         self.txt_log.configure(state="disabled")
-        self._log_count = 0
-
-    def toggle_log_expand(self) -> None:
-        self._log_expanded = not self._log_expanded
-        self.txt_log.configure(height=12 if self._log_expanded else 4)
-        self.btn_expand.configure(text="v Collapse" if self._log_expanded else "^ Expand")
 
     def set_report_preview(self, text: str) -> None:
         self.txt_report.configure(state="normal")

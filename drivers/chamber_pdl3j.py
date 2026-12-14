@@ -37,14 +37,18 @@ class ChamberPDL3J:
         if pyvisa is None:
             raise RuntimeError("pyvisa tidak dipasang. Jalankan: pip install pyvisa")
 
-        self._rm = pyvisa.ResourceManager()
-        self._inst = self._rm.open_resource(self.gpib_address)
-        self._inst.timeout = 5000
-        self._inst.read_termination = "\r\n"
-        self._inst.write_termination = "\r\n"
-        idn = self._query_with_retry("ROM?")
-        self.connected = True
-        return f"ESPEC PDL-3J ({idn})"
+        try:
+            self._rm = pyvisa.ResourceManager()
+            self._inst = self._rm.open_resource(self.gpib_address)
+            self._inst.timeout = 5000
+            self._inst.read_termination = "\r\n"
+            self._inst.write_termination = "\r\n"
+            idn = self._query_with_retry("ROM?")
+            self.connected = True
+            return f"ESPEC PDL-3J ({idn})"
+        except Exception:
+            self.disconnect()
+            raise
 
     def disconnect(self) -> None:
         if not self.simulation and self._inst is not None:
@@ -52,10 +56,18 @@ class ChamberPDL3J:
                 self._inst.close()
             except Exception:
                 pass
+        if not self.simulation and self._rm is not None:
+            try:
+                self._rm.close()
+            except Exception:
+                pass
         self._inst = None
+        self._rm = None
         self.connected = False
 
     def _query_with_retry(self, cmd: str) -> str:
+        if self._inst is None:
+            raise ConnectionError("Chamber GPIB is not connected")
         last_err = None
         for _ in range(self.retry_count):
             try:
@@ -66,6 +78,8 @@ class ChamberPDL3J:
         raise ConnectionError(f"Chamber GPIB failed after {self.retry_count} attempts: {last_err}")
 
     def _write_with_retry(self, cmd: str) -> None:
+        if self._inst is None:
+            raise ConnectionError("Chamber GPIB is not connected")
         last_err = None
         for _ in range(self.retry_count):
             try:

@@ -11,6 +11,8 @@ except ImportError:
 class ChamberSH242:
     """GPIB Driver for ESPEC SH-242 Temperature Chamber."""
 
+    MODEL_NAME = "ESPEC SH-242"
+
     def __init__(
         self,
         gpib_address: str = "GPIB0::1::INSTR",
@@ -28,20 +30,25 @@ class ChamberSH242:
 
     def connect(self) -> str:
         if self.simulation:
+            self.simulator.chamber_model = self.MODEL_NAME
             self.connected = True
             return "ESPEC,SH-242,SIMULATED"
 
         if pyvisa is None:
             raise RuntimeError("pyvisa tidak dipasang. Jalankan: pip install pyvisa")
 
-        self._rm = pyvisa.ResourceManager()
-        self._inst = self._rm.open_resource(self.gpib_address)
-        self._inst.timeout = 5000
-        self._inst.read_termination = "\r\n"
-        self._inst.write_termination = "\r\n"
-        idn = self._query_with_retry("ROM?")
-        self.connected = True
-        return f"ESPEC SH-242 ({idn})"
+        try:
+            self._rm = pyvisa.ResourceManager()
+            self._inst = self._rm.open_resource(self.gpib_address)
+            self._inst.timeout = 5000
+            self._inst.read_termination = "\r\n"
+            self._inst.write_termination = "\r\n"
+            idn = self._query_with_retry("ROM?")
+            self.connected = True
+            return f"ESPEC SH-242 ({idn})"
+        except Exception:
+            self.disconnect()
+            raise
 
     def disconnect(self) -> None:
         if not self.simulation and self._inst is not None:
@@ -49,10 +56,18 @@ class ChamberSH242:
                 self._inst.close()
             except Exception:
                 pass
+        if not self.simulation and self._rm is not None:
+            try:
+                self._rm.close()
+            except Exception:
+                pass
         self._inst = None
+        self._rm = None
         self.connected = False
 
     def _query_with_retry(self, cmd: str) -> str:
+        if self._inst is None:
+            raise ConnectionError("Chamber GPIB is not connected")
         last_err = None
         for _ in range(self.retry_count):
             try:
@@ -63,6 +78,8 @@ class ChamberSH242:
         raise ConnectionError(f"Chamber GPIB failed after {self.retry_count} attempts: {last_err}")
 
     def _write_with_retry(self, cmd: str) -> None:
+        if self._inst is None:
+            raise ConnectionError("Chamber GPIB is not connected")
         last_err = None
         for _ in range(self.retry_count):
             try:
@@ -88,6 +105,9 @@ class ChamberSH242:
             self.simulator.chamber_enabled = True
             return
         self._write_with_retry("MODE, CONSTANT")
+
+    def start_constant_mode(self) -> None:
+        self.start_chamber()
 
     def stop_chamber(self) -> None:
         if self.simulation:

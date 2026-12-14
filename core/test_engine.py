@@ -43,6 +43,7 @@ class SurfaceTempTestEngine:
         self.on_event = on_event or (lambda evt, payload: None)
         self.fast_mode = fast_mode  # Used for automated unit/stress tests
         self.sim_speed = max(1.0, float(sim_speed))
+        self.sim_fault_scenario: str = "Normal"
 
         self.sim = simulator or LabSimulator(manual_step=fast_mode)
         if fast_mode:
@@ -385,6 +386,11 @@ class SurfaceTempTestEngine:
 
             # Ensure drivers connected (and match current simulation_mode)
             sim_mode = bool(self.settings.get("simulation_mode", True))
+            if sim_mode and self.sim_fault_scenario != "Normal":
+                self.sim.configure_fault_scenario(self.sim_fault_scenario)
+                self._log("SIM", f"Simulation fault scenario armed: {self.sim_fault_scenario}", "WARNING")
+            elif not sim_mode:
+                self.sim.configure_fault_scenario("Normal")
             if (
                 self.psu is None
                 or not self.psu.connected
@@ -742,12 +748,20 @@ class SurfaceTempTestEngine:
                 delta_r_pct = round(((r_final_ohm - r_initial_ohm) / r_initial_ohm) * 100.0, 2)
 
         except Exception as exc:
-            self.termination_status = f"ABORTED - ERROR ({exc})"
-            safety_events_log.append(f"[SYSTEM_ERROR] {exc}")
-            self._log("ERROR", f"System error: {exc}", "ERROR")
-            self._set_status("ERROR / ABORTED", "red")
-            play_alarm("abort")
-            self._emit("alert", {"severity": "ABORT", "code": "SYSTEM_ERROR", "message": str(exc)})
+            if isinstance(exc, ConnectionError):
+                self.termination_status = f"ABORTED - COMM_ERROR ({exc})"
+                safety_events_log.append(f"[COMM_ERROR] {exc}")
+                self._log("COMM", f"Communication error: {exc}", "ERROR")
+                self._set_status("ABORTED - COMM_ERROR", "red")
+                play_alarm("abort")
+                self._emit("alert", {"severity": "ABORT", "code": "COMM_ERROR", "message": str(exc)})
+            else:
+                self.termination_status = f"ABORTED - ERROR ({exc})"
+                safety_events_log.append(f"[SYSTEM_ERROR] {exc}")
+                self._log("ERROR", f"System error: {exc}", "ERROR")
+                self._set_status("ERROR / ABORTED", "red")
+                play_alarm("abort")
+                self._emit("alert", {"severity": "ABORT", "code": "SYSTEM_ERROR", "message": str(exc)})
         finally:
             # Mandatory Safe Shutdown
             if self.psu is not None:

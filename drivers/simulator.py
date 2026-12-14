@@ -7,6 +7,15 @@ from typing import Dict, List, Optional, Tuple
 class LabSimulator:
     """Shared thermal & electrical simulator for Simulation Mode & stress tests."""
 
+    FAULT_SCENARIOS = {
+        "Normal": None,
+        "Component Burn": "burn_open",
+        "TC Open": "tc_open",
+        "TC Detached": "tc_detached",
+        "Over-Temp (Max Temp)": "over_temp",
+        "Comm Error": "comm_error",
+    }
+
     def __init__(
         self,
         r_initial_ohm: float = 10.24,
@@ -44,8 +53,15 @@ class LabSimulator:
 
         # Fault injection modes:
         # None | "burn_open" | "burn_short" | "over_temp" | "thermal_spike"
-        # | "tc_open" | "tc_detached" | "no_temp_rise" | "high_r_compliance"
+        # | "tc_open" | "tc_detached" | "no_temp_rise" | "high_r_compliance" | "comm_error"
         self.fault_mode: Optional[str] = None
+        self._scheduled_fault: Optional[str] = None
+        self._power_on_elapsed_s: float = 0.0
+
+    def configure_fault_scenario(self, scenario_name: str) -> None:
+        self.fault_mode = None
+        self._power_on_elapsed_s = 0.0
+        self._scheduled_fault = self.FAULT_SCENARIOS.get(scenario_name, None)
 
     def reset(self) -> None:
         self.chamber_enabled = False
@@ -55,6 +71,8 @@ class LabSimulator:
         for ch in self.uut_temps_c:
             self.uut_temps_c[ch] = self.ambient_base_c
         self.fault_mode = None
+        self._scheduled_fault = None
+        self._power_on_elapsed_s = 0.0
         self._last_update = time.monotonic()
 
     def step_physics(self, dt_override_s: Optional[float] = None) -> None:
@@ -69,6 +87,17 @@ class LabSimulator:
                 return
             dt = min(raw_dt, 15.0)
         self._last_update = now
+
+        if self.psu_output_on and dt > 0:
+            self._power_on_elapsed_s += dt
+            if self._scheduled_fault is not None and self.fault_mode is None and self._power_on_elapsed_s >= 30.0:
+                if self._scheduled_fault == "tc_detached":
+                    if self.uut_temps_c.get("CH02", self.chamber_temp_c) >= self.chamber_temp_c + 11.5:
+                        self.fault_mode = "tc_detached"
+                else:
+                    self.fault_mode = self._scheduled_fault
+        elif not self.psu_output_on and self.fault_mode is None:
+            self._power_on_elapsed_s = 0.0
 
         # 1. Chamber thermal ramp (tau ~ 45s in sim)
         target_env = self.chamber_setpoint_c if self.chamber_enabled else self.ambient_base_c
@@ -96,6 +125,18 @@ class LabSimulator:
                 # Rapid drop toward ambient (> 10 C/min)
                 drop = max(2.5, (self.uut_temps_c[ch] - self.chamber_temp_c) * min(1.0, dt / 10.0))
                 self.uut_temps_c[ch] = max(self.chamber_temp_c, self.uut_temps_c[ch] - drop)
+            elif (
+                self._scheduled_fault == "tc_detached"
+                and self.fault_mode is None
+                and self.psu_output_on
+                and ch == "CH02"
+                and dt > 0
+            ):
+                # Warm up CH02 safely (< 15 C/min) above ambient + 11.5 C before detaching
+                self.uut_temps_c[ch] = min(
+                    self.chamber_temp_c + 12.5,
+                    self.uut_temps_c[ch] + min(2.3, dt * 0.23),
+                )
             elif self.fault_mode == "over_temp" and ch == "CH02":
                 self.uut_temps_c[ch] = max(self.uut_temps_c[ch] + 5.0, 145.0)
             elif self.fault_mode == "thermal_spike" and ch == "CH02":

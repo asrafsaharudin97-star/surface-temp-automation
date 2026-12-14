@@ -35,10 +35,15 @@ class YokogawaDataloggerLAN:
             self.connected = True
             return f"{self.model},SIMULATED ({self.ip_address}:{self.port})"
 
-        self._sock = socket.create_connection((self.ip_address, self.port), timeout=self.timeout_s)
-        self._sock.settimeout(self.timeout_s)
-        self.connected = True
-        return f"{self.model} Connected ({self.ip_address}:{self.port})"
+        self.disconnect()
+        try:
+            self._sock = socket.create_connection((self.ip_address, self.port), timeout=self.timeout_s)
+            self._sock.settimeout(self.timeout_s)
+            self.connected = True
+            return f"{self.model} Connected ({self.ip_address}:{self.port})"
+        except Exception:
+            self.disconnect()
+            raise
 
     def disconnect(self) -> None:
         if self._sock is not None:
@@ -65,6 +70,8 @@ class YokogawaDataloggerLAN:
                             raise
                         break
                     if not data:
+                        if not buf:
+                            raise ConnectionError("Datalogger closed connection unexpectedly")
                         break
                     buf += data
                     if b"EN\r\n" in buf:
@@ -110,6 +117,9 @@ class YokogawaDataloggerLAN:
 
     def read_channels(self, channels: List[str]) -> Dict[str, Optional[float]]:
         if self.simulation:
+            self.simulator.step_physics()
+            if self.simulator.fault_mode == "comm_error":
+                raise ConnectionError("Comm Error: Datalogger LAN communication lost (simulated)")
             return {ch: self.simulator.get_channel_temp(ch) for ch in channels}
 
         if not channels:
