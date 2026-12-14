@@ -98,6 +98,8 @@ class SetupPanel(ttk.Frame):
         self.channel_summary_var = tk.StringVar(value=self._format_channel_summary())
 
     def _register(self, widget: tk.Widget) -> tk.Widget:
+        if not isinstance(widget, tk.Misc):
+            raise TypeError(f"_register expected Tk widget, got {type(widget).__name__}")
         self._lockable_widgets.append(widget)
         return widget
 
