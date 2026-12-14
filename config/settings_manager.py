@@ -17,7 +17,7 @@ def get_app_root() -> Path:
 
 
 DEFAULT_SETTINGS: Dict[str, Any] = {   'version': '3.29',
-    'simulation_mode': True,
+    'simulation_mode': False,
     'report_dir': 'reports',
     'metadata': {'sample_id': '', 'tester': '', 'notes': ''},
     'chamber': {   'use_chamber': True,

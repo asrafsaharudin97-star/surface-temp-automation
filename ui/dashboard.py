@@ -67,7 +67,7 @@ class SurfaceTempDashboardApp:
 
         self._connected_signature: Optional[str] = None
         self._connecting: bool = False
-        self.sim_mode_var = tk.BooleanVar(value=bool(self.settings.get("simulation_mode", True)))
+        self.sim_mode_var = tk.BooleanVar(value=bool(self.settings.get("simulation_mode", False)))
         self.sim_speed_var = tk.StringVar(value="1x")
         self.sim_fault_var = tk.StringVar(value="Normal")
         self._active_sim_speed: float = 1.0
