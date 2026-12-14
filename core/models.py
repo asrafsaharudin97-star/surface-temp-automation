@@ -1,5 +1,5 @@
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
 
 @dataclass
@@ -60,3 +60,4 @@ class TestSummary:
     png_path: str = ""
     txt_path: str = ""
     power_injection_elapsed_s: Optional[float] = None
+    step_markers: List[Tuple[float, int, float, str]] = field(default_factory=list)

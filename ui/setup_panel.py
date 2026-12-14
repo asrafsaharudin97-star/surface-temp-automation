@@ -40,6 +40,7 @@ class SetupPanel(ttk.Frame):
         self.on_emergency_stop = on_emergency_stop
         self.on_settings_changed = on_settings_changed
 
+        self._initializing = True
         self._lockable_widgets: List[tk.Widget] = []
         self._init_vars()
         self._build_ui()
@@ -48,6 +49,11 @@ class SetupPanel(ttk.Frame):
         self._update_power_mode_ui()
         self._start_address_discovery()
         self._sync_psu_output_state()
+        self._initializing = False
+
+    def _notify_settings_changed(self) -> None:
+        if not getattr(self, "_initializing", False):
+            self.on_settings_changed()
 
     def _init_vars(self) -> None:
         meta = self.settings["metadata"]
@@ -86,7 +92,7 @@ class SetupPanel(ttk.Frame):
             value=str(tp["target_power_w"] if tp.get("power_mode", "CP") == "CP" else tp["target_voltage_v"])
         )
         self.multi_step_var = tk.BooleanVar(value=tp.get("multi_step_enabled", False))
-        self.steps_str_var = tk.StringVar(value=", ".join(str(x) for x in tp.get("steps", [5.0, 10.0, 15.0])))
+        self.steps_str_var = tk.StringVar(value=", ".join(str(x) for x in tp.get("steps", [5.0, 10.0, 12.5])))
 
         self.ovp_var = tk.StringVar(value=str(psu.get("ovp_v", 25.0)))
         self.ocp_var = tk.StringVar(value=str(psu.get("ocp_a", 2.0)))
@@ -383,7 +389,7 @@ class SetupPanel(ttk.Frame):
         ToolTip(
             chk_multi,
             "Runs multiple sequential power or voltage stages automatically, "
-            "advancing after thermal stability or timeout.",
+            "advancing after thermal stability or timeout. Each step must be > 0 and <= Target (and <= OVP in CV mode).",
         )
         self.ent_steps = self._register(ttk.Entry(r_ms, textvariable=self.steps_str_var, width=22))
         self.ent_steps.pack(side="left", fill="x", expand=True, padx=(4, 0))
@@ -693,13 +699,14 @@ class SetupPanel(ttk.Frame):
         self.ent_ch_sp.configure(state=st)
         self.ent_ch_soak.configure(state=st)
         self.cb_ch_post.configure(state=cb_st)
-        self.on_settings_changed()
+        self._notify_settings_changed()
 
     def _update_pm_state(self) -> None:
         st = "normal" if self.use_pm_var.get() else "disabled"
         cb_st = "readonly" if self.use_pm_var.get() else "disabled"
         self.cb_pm_model.configure(state=cb_st)
         self.ent_pm_gpib.configure(state=st)
+        self._notify_settings_changed()
 
     def _update_power_mode_ui(self) -> None:
         mode = self.power_mode_var.get()
@@ -716,7 +723,7 @@ class SetupPanel(ttk.Frame):
         self._last_power_mode = mode
         self.lbl_target.configure(text="Target Power (W):" if mode == "CP" else "Target Voltage (V):")
         self.ent_steps.configure(state="normal" if self.multi_step_var.get() else "disabled")
-        self.on_settings_changed()
+        self._notify_settings_changed()
 
     def set_connecting_state(self, connecting: bool) -> None:
         state_val = "disabled" if connecting else "normal"

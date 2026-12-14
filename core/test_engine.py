@@ -340,6 +340,7 @@ class SurfaceTempTestEngine:
         tp = self.settings["test_params"]
 
         use_chamber = bool(ch_cfg["use_chamber"])
+        use_pm = bool(self.settings["power_meter"].get("use_power_meter", False))
         chamber_sp = float(ch_cfg["setpoint_c"])
         soak_min = float(ch_cfg["soak_time_min"])
         arrival_tol = float(ch_cfg.get("arrival_tolerance_c", 2.0))
@@ -368,6 +369,7 @@ class SurfaceTempTestEngine:
 
         compliance_warnings: List[str] = []
         safety_events_log: List[str] = []
+        step_markers: List[Tuple[float, int, float, str]] = []
         peak_uut_temps: Dict[str, float] = {}
         final_uut_temps: Dict[str, Optional[float]] = {ch: None for ch in uut_labels}
         final_rates: Dict[str, Optional[float]] = {ch: None for ch in uut_labels}
@@ -524,7 +526,15 @@ class SurfaceTempTestEngine:
                         max_rate=None,
                         peak_tracker=peak_uut_temps,
                     )
-                    self._emit("sample", {"record": rec, "phase_elapsed_s": phase_elapsed, "r_initial": None})
+                    self._emit("sample", {
+                        "record": rec,
+                        "phase_elapsed_s": phase_elapsed,
+                        "r_initial": None,
+                        "use_pm": use_pm,
+                        "pm_v": None,
+                        "pm_i": None,
+                        "pm_w": None,
+                    })
 
                     if soak_started_at is not None and (elapsed - soak_started_at) >= soak_duration_s:
                         self._log("SOAK", f"Chamber soak {soak_min:.0f} minit selesai.")
@@ -572,7 +582,8 @@ class SurfaceTempTestEngine:
                 cp_ctrl = CPController(self.psu, soft_start_ratio=0.90)
 
                 power_inj_elapsed_s = get_elapsed()
-                self._emit("power_started", power_inj_elapsed_s)
+                if len(target_steps) <= 1:
+                    self._emit("power_started", power_inj_elapsed_s)
 
                 for step_idx, target_val in enumerate(target_steps, start=1):
                     if self._emergency_stop_event.is_set() or self.termination_status.startswith("ABORTED"):
@@ -580,6 +591,18 @@ class SurfaceTempTestEngine:
 
                     step_start_elapsed = get_elapsed()
                     unit = "W" if power_mode == "CP" else "V"
+                    if len(target_steps) > 1:
+                        marker_min = step_start_elapsed / 60.0
+                        step_markers.append((marker_min, step_idx, target_val, unit))
+                        self._emit(
+                            "step_started",
+                            {
+                                "elapsed_min": marker_min,
+                                "step_index": step_idx,
+                                "target_val": target_val,
+                                "unit": unit,
+                            },
+                        )
                     self._set_status(f"TESTING - STEP {step_idx}/{len(target_steps)}", "green")
 
                     # Read initial temps for this step
@@ -700,6 +723,10 @@ class SurfaceTempTestEngine:
                             "phase_elapsed_s": step_elapsed,
                             "r_initial": r_initial_ohm,
                             "rates": dict(final_rates),
+                            "use_pm": use_pm,
+                            "pm_v": v_m if use_pm else None,
+                            "pm_i": i_m if use_pm else None,
+                            "pm_w": p_m if use_pm else None,
                         })
 
                         # Record hot R_final right before potential completion
@@ -807,6 +834,7 @@ class SurfaceTempTestEngine:
                 compliance_warnings=compliance_warnings,
                 safety_events=safety_events_log,
                 power_injection_elapsed_s=power_inj_elapsed_s,
+                step_markers=step_markers,
             )
 
             if self.exporter is not None:

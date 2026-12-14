@@ -223,14 +223,16 @@ class SurfaceTempDashboardApp:
             self.phase_timer_box.pack_forget()
 
     def _log_ui_error(self, tag: str, message: str) -> None:
-        self.monitor_panel.append_log(
-            datetime.datetime.now().strftime("%H:%M:%S"),
-            tag,
-            message,
-            "ERROR",
-        )
+        ts = datetime.datetime.now().strftime("%H:%M:%S")
+        monitor = getattr(self, "monitor_panel", None)
+        if monitor is not None:
+            monitor.append_log(ts, tag, message, "ERROR")
+        else:
+            print(f"{ts} [ERROR] [{tag}] {message}", file=sys.stderr)
 
     def _save_settings(self) -> None:
+        if not hasattr(self, "setup_panel") or self.setup_panel is None:
+            return
         try:
             self.setup_panel.apply_to_settings()
             self.settings["simulation_mode"] = bool(self.sim_mode_var.get())
@@ -294,6 +296,14 @@ class SurfaceTempDashboardApp:
         elif evt == "power_started":
             self._phase_start_mono = time.monotonic()
             self.monitor_panel.mark_power_started(payload)
+        elif evt == "step_started":
+            self._phase_start_mono = time.monotonic()
+            self.monitor_panel.mark_step_started(
+                payload["elapsed_min"],
+                payload["step_index"],
+                payload["target_val"],
+                payload["unit"],
+            )
         elif evt == "sample":
             rec = payload["record"]
             phase_elapsed_s = float(payload.get("phase_elapsed_s", 0.0))
@@ -314,7 +324,14 @@ class SurfaceTempDashboardApp:
                     self.phase_label_var.set("SENSE PULSE")
             self.total_timer_var.set(format_hms((now - self._test_start_mono) * speed))
             self.phase_timer_var.set(format_hms((now - self._phase_start_mono) * speed))
-            self.monitor_panel.update_sample(rec, payload.get("r_initial"))
+            self.monitor_panel.update_sample(
+                rec,
+                payload.get("r_initial"),
+                use_pm=payload.get("use_pm"),
+                pm_v=payload.get("pm_v"),
+                pm_i=payload.get("pm_i"),
+                pm_w=payload.get("pm_w"),
+            )
         elif evt == "alert":
             pass
         elif evt == "device_status":
@@ -371,6 +388,7 @@ class SurfaceTempDashboardApp:
                         uut_labels=dl["uut_channels"],
                         use_chamber=bool(ch["use_chamber"]),
                         chamber_sp=float(ch["setpoint_c"]),
+                        use_pm=bool(self.settings["power_meter"].get("use_power_meter", False)),
                     )
                     self.lbl_status.configure(text=" STATUS: CONNECTED & VERIFIED ", bg="#2E7D32")
                     enabled_instruments = ["psu", "datalogger"]
@@ -538,6 +556,7 @@ class SurfaceTempDashboardApp:
             uut_labels=dl["uut_channels"],
             use_chamber=bool(ch["use_chamber"]),
             chamber_sp=float(ch["setpoint_c"]),
+            use_pm=bool(self.settings["power_meter"].get("use_power_meter", False)),
         )
         self.total_timer_var.set("00:00:00")
         self.phase_timer_var.set("00:00:00")

@@ -38,6 +38,7 @@ class MonitoringPanel(ttk.Frame):
         self.on_open_folder = on_open_folder
         self._log_entries: Deque[Tuple[str, str]] = deque(maxlen=self.MAX_LOG_LINES)
         self._error_count = 0
+        self._use_pm = False
 
         # Live graph state (pre-allocated lines for fast set_data() without full redraw)
         self._times_min: List[float] = []
@@ -46,6 +47,7 @@ class MonitoringPanel(ttk.Frame):
         self._lines: Dict[str, object] = {}
         self._setpoint_line = None
         self._power_vline = None
+        self._step_markers: List[Tuple[float, int, float, str]] = []
         self._uut_labels: Dict[str, str] = {}
         self._ambient_ch: str = "CH01"
 
@@ -85,20 +87,23 @@ class MonitoringPanel(ttk.Frame):
         # KPI Cards
         kpi_wrap = ttk.Frame(self, padding=(6, 6, 6, 2))
         kpi_wrap.pack(fill="x")
-        for c in range(5):
-            kpi_wrap.columnconfigure(c, weight=1)
+        for c in range(6):
+            kpi_wrap.columnconfigure(c, weight=1, uniform="kpi")
 
         self.var_amb_init = tk.StringVar(value="-- °C")
         self.var_chamber = tk.StringVar(value="-- °C")
         self.var_psu = tk.StringVar(value="0.00 V | 0.000 A\n0.00 W")
+        self.var_pm = tk.StringVar(value="Disabled")
         self.var_res = tk.StringVar(value="R_init: --\nR_live: -- (ΔR: --)")
         self.var_peak = tk.StringVar(value="-- °C\nRate: -- °C/hr")
 
         self._make_card(kpi_wrap, 0, "Pre-Test Ambient", self.var_amb_init)
         self._make_card(kpi_wrap, 1, "Chamber Temp", self.var_chamber)
         self._make_card(kpi_wrap, 2, "PSU Readout", self.var_psu)
-        self._make_card(kpi_wrap, 3, "UUT Resistance", self.var_res)
-        self._make_card(kpi_wrap, 4, "Peak UUT / Rate", self.var_peak)
+        self.lbl_pm_val = self._make_card(kpi_wrap, 3, "Power Meter", self.var_pm)
+        self.lbl_pm_val.configure(fg="#94A3B8")
+        self._make_card(kpi_wrap, 4, "UUT Resistance", self.var_res)
+        self._make_card(kpi_wrap, 5, "Peak UUT / Rate", self.var_peak)
 
         # Notebook (Live Graph, Data Table / CSV, Report Preview)
         self.notebook = ttk.Notebook(self)
@@ -206,11 +211,30 @@ class MonitoringPanel(ttk.Frame):
         self.txt_log.pack(side="left", fill="both", expand=True)
         lsb.pack(side="right", fill="y")
 
-    def _make_card(self, parent: ttk.Frame, col: int, title: str, var: tk.StringVar) -> None:
-        card = tk.Frame(parent, bg="white", highlightbackground="#CBD5E1", highlightthickness=1, padx=6, pady=4)
-        card.grid(row=0, column=col, sticky="nsew", padx=3)
+    def _make_card(self, parent: ttk.Frame, col: int, title: str, var: tk.StringVar) -> tk.Label:
+        card = tk.Frame(parent, bg="white", highlightbackground="#CBD5E1", highlightthickness=1, padx=5, pady=4)
+        card.grid(row=0, column=col, sticky="nsew", padx=2)
         tk.Label(card, text=title, bg="white", fg="#64748B", font=("Segoe UI", 8, "bold"), anchor="w").pack(fill="x")
-        tk.Label(card, textvariable=var, bg="white", fg="#0F172A", font=("Segoe UI", 9, "bold"), anchor="w", justify="left").pack(fill="x")
+        val_lbl = tk.Label(card, textvariable=var, bg="white", fg="#0F172A", font=("Segoe UI", 9, "bold"), anchor="w", justify="left")
+        val_lbl.pack(fill="x")
+        return val_lbl
+
+    def _update_pm_card(
+        self,
+        use_pm: bool,
+        pm_v: Optional[float],
+        pm_i: Optional[float],
+        pm_w: Optional[float],
+    ) -> None:
+        if not use_pm:
+            self.var_pm.set("Disabled")
+            self.lbl_pm_val.configure(fg="#94A3B8")
+            return
+        self.lbl_pm_val.configure(fg="#0F172A")
+        if pm_v is None or pm_i is None or pm_w is None:
+            self.var_pm.set("-- V | -- A\n-- W")
+        else:
+            self.var_pm.set(f"{pm_v:.2f} V | {pm_i:.3f} A\n{pm_w:.2f} W")
 
     def _init_empty_axes(self) -> None:
         self.ax.clear()
@@ -232,6 +256,7 @@ class MonitoringPanel(ttk.Frame):
         uut_labels: Dict[str, str],
         use_chamber: bool,
         chamber_sp: float,
+        use_pm: bool = False,
     ) -> None:
         self._ambient_ch = ambient_ch
         self._uut_labels = dict(uut_labels)
@@ -241,12 +266,15 @@ class MonitoringPanel(ttk.Frame):
         self._lines = {}
         self._setpoint_line = None
         self._power_vline = None
+        self._step_markers = []
         self._error_count = 0
         self._update_log_tab_title()
 
         self.var_amb_init.set("-- °C")
         self.var_chamber.set(f"-- °C (SP: {chamber_sp:.1f})" if use_chamber else "OFF (Bench)")
         self.var_psu.set("0.00 V | 0.000 A\n0.00 W")
+        self._use_pm = bool(use_pm)
+        self._update_pm_card(self._use_pm, None, None, None)
         self.var_res.set("R_init: --\nR_live: -- (ΔR: --)")
         self.var_peak.set("-- °C\nRate: -- °C/hr")
 
@@ -305,17 +333,57 @@ class MonitoringPanel(ttk.Frame):
             self._update_legend()
             self.canvas.draw_idle()
 
+    def mark_step_started(self, elapsed_min: float, step_index: int, target_val: float, unit: str) -> None:
+        self._step_markers.append((elapsed_min, step_index, target_val, unit))
+        if step_index == 1:
+            if self._power_vline is None:
+                self._power_vline = self.ax.axvline(
+                    elapsed_min, linestyle="--", color="#475569", linewidth=1.1, label="Power ON"
+                )
+                self._update_legend()
+            self.ax.text(
+                elapsed_min,
+                0.97,
+                f" PSU ON / S1: {target_val:.1f}{unit}",
+                transform=self.ax.get_xaxis_transform(),
+                fontsize=8,
+                color="#334155",
+                verticalalignment="top",
+            )
+        else:
+            self.ax.axvline(elapsed_min, linestyle=":", color="#7C3AED", linewidth=1.1)
+            self.ax.text(
+                elapsed_min,
+                0.97,
+                f" S{step_index}: {target_val:.1f}{unit}",
+                transform=self.ax.get_xaxis_transform(),
+                fontsize=8,
+                color="#7C3AED",
+                verticalalignment="top",
+            )
+        self.canvas.draw_idle()
+
     def update_init_ambient(self, temp_c: float) -> None:
         self.var_amb_init.set(f"{temp_c:.2f} °C\n({self._ambient_ch})")
 
     def update_r_initial(self, r_init: float) -> None:
         self.var_res.set(f"R_init: {r_init:.4f} Ω\nR_live: -- (ΔR: --)")
 
-    def update_sample(self, rec: SampleRecord, r_initial: Optional[float]) -> None:
+    def update_sample(
+        self,
+        rec: SampleRecord,
+        r_initial: Optional[float],
+        use_pm: Optional[bool] = None,
+        pm_v: Optional[float] = None,
+        pm_i: Optional[float] = None,
+        pm_w: Optional[float] = None,
+    ) -> None:
         # 1. Update KPI Cards
         if rec.chamber_temp_c is not None:
             self.var_chamber.set(f"{rec.chamber_temp_c:.1f} °C")
         self.var_psu.set(f"{rec.voltage_v:.2f} V | {rec.current_a:.3f} A\n{rec.power_w:.2f} W")
+        effective_use_pm = self._use_pm if use_pm is None else bool(use_pm)
+        self._update_pm_card(effective_use_pm, pm_v, pm_i, pm_w)
 
         r_init_s = f"{r_initial:.4f} Ω" if r_initial else "--"
         if rec.resistance_ohm is not None and r_initial:

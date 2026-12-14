@@ -46,7 +46,7 @@ DEFAULT_SETTINGS: Dict[str, Any] = {   'version': '3.29',
                        'target_power_w': 12.5,
                        'target_voltage_v': 10.0,
                        'multi_step_enabled': False,
-                       'steps': [5.0, 10.0, 15.0],
+                       'steps': [5.0, 10.0, 12.5],
                        'sense_pulse_v': 1.0,
                        'sense_pulse_s': 3.0,
                        'grace_period_s': 5.0,
@@ -88,6 +88,32 @@ def sanitize_channel_settings(settings: Dict[str, Any]) -> None:
         if str(ch).upper() != "CH01" and str(label).strip()
     }
     dl_cfg["uut_channels"] = cleaned or {"CH02": "UUT 1"}
+
+
+def sanitize_multistep_settings(settings: Dict[str, Any]) -> None:
+    tp = settings.setdefault("test_params", {})
+    if bool(tp.get("multi_step_enabled", False)):
+        return
+    mode = str(tp.get("power_mode", "CP")).upper()
+    target_key = "target_power_w" if mode == "CP" else "target_voltage_v"
+    try:
+        target_val = float(tp.get(target_key, 0.0))
+    except (TypeError, ValueError):
+        return
+    if target_val <= 0:
+        return
+    steps = tp.get("steps", [])
+    if not isinstance(steps, list) or not any(isinstance(x, (int, float)) and float(x) > target_val for x in steps):
+        return
+    clamped = []
+    for x in steps:
+        try:
+            v = min(float(x), target_val)
+            if v > 0 and v not in clamped:
+                clamped.append(v)
+        except (TypeError, ValueError):
+            continue
+    tp["steps"] = clamped or [target_val]
 
 
 def validate_settings(settings: Dict[str, Any]) -> list[str]:
@@ -150,6 +176,20 @@ def validate_settings(settings: Dict[str, Any]) -> list[str]:
     positive("max_timeout_min", "Max Timeout", tp_cfg)
 
     power_mode = str(tp_cfg.get("power_mode", "CP")).upper()
+    target_key = "target_power_w" if power_mode == "CP" else "target_voltage_v"
+    target_label = "Target Power" if power_mode == "CP" else "Target Voltage"
+    unit = "W" if power_mode == "CP" else "V"
+    positive(target_key, target_label, tp_cfg)
+
+    try:
+        target_val: Optional[float] = float(tp_cfg.get(target_key, 0))
+    except (TypeError, ValueError):
+        target_val = None
+    try:
+        ovp_val: Optional[float] = float(psu_cfg.get("ovp_v", 0))
+    except (TypeError, ValueError):
+        ovp_val = None
+
     if tp_cfg.get("multi_step_enabled", False):
         steps = tp_cfg.get("steps", [])
         if not steps:
@@ -157,15 +197,21 @@ def validate_settings(settings: Dict[str, Any]) -> list[str]:
         else:
             for target in steps:
                 try:
-                    if float(target) <= 0:
-                        errors.append("All multi-step targets must be > 0.")
-                        break
+                    val = float(target)
                 except (TypeError, ValueError):
                     errors.append("All multi-step targets must be > 0.")
                     break
-    else:
-        target_key = "target_power_w" if power_mode == "CP" else "target_voltage_v"
-        positive(target_key, "Target", tp_cfg)
+                if val <= 0:
+                    errors.append("All multi-step targets must be > 0.")
+                    break
+                if target_val is not None and target_val > 0 and val > target_val:
+                    errors.append(
+                        f"Multi-Step value ({val:g} {unit}) cannot exceed {target_label} ({target_val:g} {unit})."
+                    )
+                    break
+                if power_mode == "CV" and ovp_val is not None and ovp_val > 0 and val > ovp_val:
+                    errors.append(f"Multi-Step value ({val:g} V) cannot exceed OVP ({ovp_val:g} V).")
+                    break
 
     if ch_cfg.get("use_chamber", False):
         chamber_model = str(ch_cfg.get("model", "ESPEC SH-242")).strip()
@@ -204,6 +250,7 @@ class SettingsManager:
             self.save()
         sanitize_chamber_settings(self.data)
         sanitize_channel_settings(self.data)
+        sanitize_multistep_settings(self.data)
         return self.data
 
     def save(self) -> None:

@@ -180,7 +180,31 @@ class ReportExporter:
                     label=f"Chamber Setpoint ({summary.chamber_setpoint_c:.1f} °C)",
                 )
 
-            if summary.power_injection_elapsed_s is not None and summary.power_injection_elapsed_s > 0:
+            if summary.step_markers:
+                for x_min, step_idx, target_val, unit in summary.step_markers:
+                    if step_idx == 1:
+                        ax.axvline(x_min, linestyle="--", color="#555555", linewidth=1.2, label="Power ON")
+                        ax.text(
+                            x_min,
+                            0.97,
+                            f" PSU ON / S1: {target_val:.1f}{unit}",
+                            transform=ax.get_xaxis_transform(),
+                            fontsize=8.5,
+                            color="#333333",
+                            verticalalignment="top",
+                        )
+                    else:
+                        ax.axvline(x_min, linestyle=":", color="#7C3AED", linewidth=1.1)
+                        ax.text(
+                            x_min,
+                            0.97,
+                            f" S{step_idx}: {target_val:.1f}{unit}",
+                            transform=ax.get_xaxis_transform(),
+                            fontsize=8.5,
+                            color="#7C3AED",
+                            verticalalignment="top",
+                        )
+            elif summary.power_injection_elapsed_s is not None and summary.power_injection_elapsed_s > 0:
                 p_min = summary.power_injection_elapsed_s / 60.0
                 ax.axvline(p_min, linestyle="--", color="#555555", linewidth=1.2, label="Power ON")
                 ax.text(

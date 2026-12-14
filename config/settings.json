@@ -11,10 +11,10 @@
     "use_chamber": true,
     "model": "ESPEC SH-242",
     "gpib_address": "GPIB0::1::INSTR",
-    "setpoint_c": 50.0,
+    "setpoint_c": 55.0,
     "soak_time_min": 60.0,
     "arrival_tolerance_c": 2.0,
-    "post_test_action": "OFF"
+    "post_test_action": "ROOM_TEMP"
   },
   "psu": {
     "model": "Keysight E3633A",
@@ -40,14 +40,14 @@
     "gpib_address": "GPIB0::3::INSTR"
   },
   "test_params": {
-    "power_mode": "CV",
+    "power_mode": "CP",
     "target_power_w": 12.5,
     "target_voltage_v": 12.5,
     "multi_step_enabled": true,
     "steps": [
       5.0,
       10.0,
-      15.0
+      12.0
     ],
     "sense_pulse_v": 1.0,
     "sense_pulse_s": 3.0,
