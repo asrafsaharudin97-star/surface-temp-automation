@@ -26,7 +26,7 @@ class SurfaceTempDashboardApp:
 
     def __init__(self, root: tk.Tk):
         self.root = root
-        self.root.title("Surface Temperature Test Automation v3.29")
+        self.root.title("")
         self.root.geometry("1280x800")
         self.root.minsize(1100, 700)
         if sys.platform == "win32":
@@ -67,16 +67,23 @@ class SurfaceTempDashboardApp:
         left_top = tk.Frame(top_bar, bg="#FFFFFF")
         left_top.pack(side="left")
 
-        tk.Label(
-            left_top,
-            text="SURFACE TEMPERATURE TEST AUTOMATION - v3.29",
-            bg="#FFFFFF",
-            fg="#0F172A",
-            font=("Segoe UI", 13, "bold"),
-        ).pack(anchor="w")
-
         sub_row = tk.Frame(left_top, bg="#FFFFFF")
         sub_row.pack(anchor="w", pady=(4, 0))
+        self.lbl_status = tk.Label(
+            sub_row,
+            text="STATUS: READY",
+            bg="#475569",
+            fg="white",
+            font=("Segoe UI", 11, "bold"),
+            padx=14,
+            pady=7,
+            width=28,
+            anchor="center",
+            relief="solid",
+            borderwidth=1,
+        )
+        self.lbl_status.pack(side="left", padx=(0, 12))
+
         self.chk_sim = ttk.Checkbutton(
             sub_row, text="Simulation Mode", variable=self.sim_mode_var, command=self._on_sim_toggle
         )
@@ -101,17 +108,6 @@ class SurfaceTempDashboardApp:
             self.cmb_sim_fault,
             "Simulation fault scenario to inject after main power startup (ignored when Simulation Mode is OFF).",
         )
-
-        self.lbl_status = tk.Label(
-            sub_row,
-            text=" STATUS: READY ",
-            bg="#475569",
-            fg="white",
-            font=("Segoe UI", 9, "bold"),
-            padx=8,
-            pady=2,
-        )
-        self.lbl_status.pack(side="left")
 
         # Digital Timers (Total Elapsed & Phase/Step Time)
         right_top = tk.Frame(top_bar, bg="#FFFFFF")
@@ -153,7 +149,7 @@ class SurfaceTempDashboardApp:
         self.monitor_panel.append_log(
             datetime.datetime.now().strftime("%H:%M:%S"),
             "INIT",
-            "Surface Temperature Test Automation v3.29 application is ready.",
+            "Application is ready.",
         )
         self._update_sim_speed_state()
         self._update_phase_timer_visibility()
@@ -192,7 +188,7 @@ class SurfaceTempDashboardApp:
         if not self.engine.is_running and not self._connecting:
             self.engine.disconnect_all()
             self._connected_signature = None
-            self.lbl_status.configure(text=" STATUS: READY ", bg="#475569")
+            self.lbl_status.configure(text="STATUS: READY", bg="#475569")
             self.setup_panel.update_connection_indicators(None)
 
     def _connection_signature(self) -> str:
@@ -281,7 +277,7 @@ class SurfaceTempDashboardApp:
             color_map = {"green": "#2E7D32", "blue": "#1D4ED8", "orange": "#D97706", "red": "#C62828"}
             bg = color_map.get(payload.get("color", "green"), "#475569")
             status_txt = payload["text"]
-            self.lbl_status.configure(text=f" STATUS: {status_txt} ", bg=bg)
+            self.lbl_status.configure(text=f"STATUS: {status_txt}", bg=bg)
             up = status_txt.upper()
             if "SOAK" in up:
                 self.phase_label_var.set("CHAMBER SOAK")
@@ -371,7 +367,7 @@ class SurfaceTempDashboardApp:
 
                 if errors:
                     self._connected_signature = None
-                    self.lbl_status.configure(text=" STATUS: CONNECTION ERROR ", bg="#C62828")
+                    self.lbl_status.configure(text="STATUS: CONNECTION ERROR", bg="#C62828")
                     err_lines = [
                         f"- {device_status.get(k, {}).get('label', k)}: {msg}"
                         for k, msg in errors.items()
@@ -390,7 +386,7 @@ class SurfaceTempDashboardApp:
                         chamber_sp=float(ch["setpoint_c"]),
                         use_pm=bool(self.settings["power_meter"].get("use_power_meter", False)),
                     )
-                    self.lbl_status.configure(text=" STATUS: CONNECTED & VERIFIED ", bg="#2E7D32")
+                    self.lbl_status.configure(text="STATUS: CONNECTED & VERIFIED", bg="#2E7D32")
                     enabled_instruments = ["psu", "datalogger"]
                     if bool(self.settings["chamber"].get("use_chamber", False)):
                         enabled_instruments.append("chamber")
@@ -432,7 +428,7 @@ class SurfaceTempDashboardApp:
             try:
                 self._connected_signature = None
                 self.setup_panel.update_connection_indicators({})
-                self.lbl_status.configure(text=" STATUS: CONNECTION ERROR ", bg="#C62828")
+                self.lbl_status.configure(text="STATUS: CONNECTION ERROR", bg="#C62828")
                 self.monitor_panel.append_log("CONNECT", "ERROR", payload, "ERROR")
                 self._restore_post_connect_ui()
                 messagebox.showerror("Connection Error", payload)

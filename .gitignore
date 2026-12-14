@@ -9,6 +9,7 @@ venv/
 env/
 build/
 dist/
+release/
 *.log
 .vscode/
 .idea/

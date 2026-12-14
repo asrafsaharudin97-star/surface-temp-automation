@@ -1,6 +1,6 @@
 import tkinter as tk
 from tkinter import ttk
-from typing import Optional
+from typing import Iterable, Optional
 
 
 def block_mousewheel(widget: tk.Widget) -> None:
@@ -22,16 +22,33 @@ class SafeCombobox(ttk.Combobox):
 class ToolTip:
     """Lightweight hover tooltip that cleans up on leave, click, or destroy."""
 
-    def __init__(self, widget: tk.Widget, text: str, delay_ms: int = 350):
+    _active: Optional["ToolTip"] = None
+
+    def __init__(
+        self,
+        widget: tk.Widget,
+        text: str,
+        delay_ms: int = 350,
+        extra_widgets: Optional[Iterable[tk.Widget]] = None,
+    ):
         self.widget = widget
         self.text = text
         self.delay_ms = delay_ms
         self._after_id = None
         self._tip: Optional[tk.Toplevel] = None
+        self._bound_widgets = [widget]
+        if extra_widgets:
+            self._bound_widgets.extend(extra_widgets)
+        for bound_widget in self._bound_widgets:
+            self.bind_widget(bound_widget)
+
+    def bind_widget(self, widget: tk.Widget) -> None:
         widget.bind("<Enter>", self._schedule, add="+")
         widget.bind("<Leave>", self._hide, add="+")
         widget.bind("<ButtonPress>", self._hide, add="+")
         widget.bind("<Destroy>", self._hide, add="+")
+        if widget not in self._bound_widgets:
+            self._bound_widgets.append(widget)
 
     def _schedule(self, _event=None) -> None:
         self._cancel()
@@ -48,6 +65,8 @@ class ToolTip:
     def _show(self) -> None:
         if self._tip is not None or not self.widget.winfo_exists():
             return
+        if ToolTip._active is not None and ToolTip._active is not self:
+            ToolTip._active._hide()
         tip = tk.Toplevel(self.widget)
         tip.wm_overrideredirect(True)
         tip.attributes("-topmost", True)
@@ -57,6 +76,8 @@ class ToolTip:
             bg="#1E293B",
             fg="#F8FAFC",
             font=("Segoe UI", 8),
+            wraplength=280,
+            justify="left",
             padx=6,
             pady=3,
             relief="solid",
@@ -76,11 +97,30 @@ class ToolTip:
         y = widget_y + widget_h + 4
         if y + tip_h > screen_h - 45:
             y = widget_y - tip_h - 6
-        x = max(8, min(x, screen_w - tip_w - 8))
+        x = min(x, max(8, screen_w - tip_w - 12))
+        x = max(8, x)
         tip.wm_geometry(f"+{x}+{y}")
         self._tip = tip
+        ToolTip._active = self
 
     def _hide(self, _event=None) -> None:
+        if _event is not None:
+            x = getattr(_event, "x_root", None)
+            y = getattr(_event, "y_root", None)
+            if x is not None and y is not None:
+                for bound_widget in self._bound_widgets:
+                    try:
+                        if not bound_widget.winfo_exists():
+                            continue
+                        left = bound_widget.winfo_rootx()
+                        top = bound_widget.winfo_rooty()
+                        if (
+                            left <= x < left + bound_widget.winfo_width()
+                            and top <= y < top + bound_widget.winfo_height()
+                        ):
+                            return
+                    except Exception:
+                        continue
         self._cancel()
         if self._tip is not None:
             try:
@@ -88,3 +128,5 @@ class ToolTip:
             except Exception:
                 pass
             self._tip = None
+        if ToolTip._active is self:
+            ToolTip._active = None

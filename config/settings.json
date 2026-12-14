@@ -3,8 +3,8 @@
   "simulation_mode": true,
   "report_dir": "reports",
   "metadata": {
-    "sample_id": "",
-    "tester": "",
+    "sample_id": "sfsd",
+    "tester": "fff",
     "notes": ""
   },
   "chamber": {
@@ -12,7 +12,7 @@
     "model": "ESPEC SH-242",
     "gpib_address": "GPIB0::1::INSTR",
     "setpoint_c": 55.0,
-    "soak_time_min": 60.0,
+    "soak_time_min": 55.0,
     "arrival_tolerance_c": 2.0,
     "post_test_action": "ROOM_TEMP"
   },
@@ -43,7 +43,7 @@
     "power_mode": "CP",
     "target_power_w": 12.5,
     "target_voltage_v": 12.5,
-    "multi_step_enabled": true,
+    "multi_step_enabled": false,
     "steps": [
       5.0,
       10.0,
@@ -57,6 +57,6 @@
     "stability_rate_c_per_hr": 1.0,
     "stability_hold_min": 60,
     "max_timeout_min": 180,
-    "max_temp_cutoff_c": 130.0
+    "max_temp_cutoff_c": 100.0
   }
 }

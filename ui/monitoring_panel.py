@@ -97,13 +97,49 @@ class MonitoringPanel(ttk.Frame):
         self.var_res = tk.StringVar(value="R_init: --\nR_live: -- (ΔR: --)")
         self.var_peak = tk.StringVar(value="-- °C\nRate: -- °C/hr")
 
-        self._make_card(kpi_wrap, 0, "Pre-Test Ambient", self.var_amb_init)
-        self._make_card(kpi_wrap, 1, "Chamber Temp", self.var_chamber)
-        self._make_card(kpi_wrap, 2, "PSU Readout", self.var_psu)
-        self.lbl_pm_val = self._make_card(kpi_wrap, 3, "Power Meter", self.var_pm)
+        self._make_card(
+            kpi_wrap,
+            0,
+            "Pre-Test Ambient",
+            self.var_amb_init,
+            "Initial ambient temperature (T_amb,init) measured by calibrated Datalogger CH01 before PSU output turns ON.",
+        )
+        self._make_card(
+            kpi_wrap,
+            1,
+            "Chamber Temp",
+            self.var_chamber,
+            "Live internal air temperature read from the ESPEC Chamber controller sensor (shows Disabled when Chamber is unchecked).",
+        )
+        self._make_card(
+            kpi_wrap,
+            2,
+            "PSU Readout",
+            self.var_psu,
+            "Live output voltage, current, and power measured at the Keysight PSU terminals.",
+        )
+        self.lbl_pm_val = self._make_card(
+            kpi_wrap,
+            3,
+            "Power Meter",
+            self.var_pm,
+            "Precision load voltage, current, and power from Yokogawa Power Meter (shows Disabled when unchecked).",
+        )
         self.lbl_pm_val.configure(fg="#94A3B8")
-        self._make_card(kpi_wrap, 4, "UUT Resistance", self.var_res)
-        self._make_card(kpi_wrap, 5, "Peak UUT / Rate", self.var_peak)
+        self._make_card(
+            kpi_wrap,
+            4,
+            "UUT Resistance",
+            self.var_res,
+            "Initial sense resistance (R_initial) and live UUT resistance (V/I) tracked during the test.",
+        )
+        self._make_card(
+            kpi_wrap,
+            5,
+            "Peak UUT / Rate",
+            self.var_peak,
+            "Highest temperature across active UUT thermocouple channels (CH02+) and current drift rate (°C/h; stability <= ±1.0 °C/h).",
+        )
 
         # Notebook (Live Graph, Data Table / CSV, Report Preview)
         self.notebook = ttk.Notebook(self)
@@ -211,12 +247,22 @@ class MonitoringPanel(ttk.Frame):
         self.txt_log.pack(side="left", fill="both", expand=True)
         lsb.pack(side="right", fill="y")
 
-    def _make_card(self, parent: ttk.Frame, col: int, title: str, var: tk.StringVar) -> tk.Label:
+    def _make_card(
+        self,
+        parent: ttk.Frame,
+        col: int,
+        title: str,
+        var: tk.StringVar,
+        tooltip_text: str = "",
+    ) -> tk.Label:
         card = tk.Frame(parent, bg="white", highlightbackground="#CBD5E1", highlightthickness=1, padx=5, pady=4)
         card.grid(row=0, column=col, sticky="nsew", padx=2)
         tk.Label(card, text=title, bg="white", fg="#64748B", font=("Segoe UI", 8, "bold"), anchor="w").pack(fill="x")
         val_lbl = tk.Label(card, textvariable=var, bg="white", fg="#0F172A", font=("Segoe UI", 9, "bold"), anchor="w", justify="left")
         val_lbl.pack(fill="x")
+        if tooltip_text:
+            title_lbl = card.winfo_children()[0]
+            ToolTip(card, tooltip_text, extra_widgets=(title_lbl, val_lbl))
         return val_lbl
 
     def _update_pm_card(
