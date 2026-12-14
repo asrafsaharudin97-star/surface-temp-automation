@@ -1,3 +1,4 @@
+import ctypes
 import datetime
 import os
 import queue
@@ -21,16 +22,38 @@ from ui.setup_panel import SetupPanel
 from ui.widgets import SafeCombobox, ToolTip
 
 
+APP_DEVELOPER = "Muhammad Asraf"
+APP_VERSION = "1.0.0"
+APP_DATE = "14 Dec 2026"
+
+
+def resource_path(relative_path: str) -> Path:
+    base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent))
+    return base / relative_path
+
+
 class SurfaceTempDashboardApp:
-    """Main Desktop Application Window (v3.29) with Queue-based Worker Sync & Window Close Protection."""
+    """Main Desktop Application Window with Queue-based Worker Sync & Window Close Protection."""
 
     def __init__(self, root: tk.Tk):
         self.root = root
-        self.root.title("")
+        self.root.title(f"Surface Temperature Test Automation v{APP_VERSION}")
         self.root.geometry("1280x800")
         self.root.minsize(1100, 700)
         if sys.platform == "win32":
+            try:
+                ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(
+                    f"SurfaceTempAutomation.v{APP_VERSION}"
+                )
+            except Exception:
+                pass
             self.root.state("zoomed")
+        try:
+            icon_path = resource_path("asset/temperature.ico")
+            if icon_path.exists():
+                self.root.iconbitmap(str(icon_path))
+        except Exception:
+            pass
 
         self.settings_mgr = SettingsManager()
         self.settings = self.settings_mgr.data
@@ -127,9 +150,21 @@ class SurfaceTempDashboardApp:
             "Sense Pulse, and each step).",
         )
 
+        # ---- BOTTOM METADATA FOOTER ----
+        footer = tk.Frame(self.root, bg="#F1F5F9", highlightbackground="#CBD5E1", highlightthickness=1, padx=10, pady=3)
+        footer.pack(side="bottom", fill="x", padx=8, pady=(0, 6))
+        tk.Label(
+            footer,
+            text=f"Developer: {APP_DEVELOPER}  |  Version: {APP_VERSION}  |  Date: {APP_DATE}",
+            bg="#F1F5F9",
+            fg="#475569",
+            font=("Segoe UI", 8),
+            anchor="e",
+        ).pack(side="right")
+
         # ---- MAIN 2-COLUMN BODY ----
         main_pane = ttk.Frame(self.root)
-        main_pane.pack(fill="both", expand=True, padx=8, pady=(0, 8))
+        main_pane.pack(fill="both", expand=True, padx=8, pady=(0, 4))
 
         self.setup_panel = SetupPanel(
             main_pane,

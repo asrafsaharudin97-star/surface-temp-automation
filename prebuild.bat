@@ -10,21 +10,25 @@ if exist ".venv\Scripts\activate.bat" (
 )
 
 echo ============================================================
-echo  Pre-Build Quality Gate - Surface Temp Automation v3.29
+echo  Pre-Build Quality Gate - Surface Temp Automation v1.0.0
 echo ============================================================
 
 echo [1/5] Checking Python version and required packages...
 python --version || goto :fail
 python -c "import PyInstaller, tkinter, pyvisa, numpy, matplotlib" || goto :fail
 
-echo [2/5] Checking running process, main.py, and config\settings.json...
-tasklist /FI "IMAGENAME eq SurfaceTempAutomation_v3.29.exe" | find /I "SurfaceTempAutomation_v3.29.exe" >nul
+echo [2/5] Checking running process, main.py, asset, and config\settings.json...
+tasklist /FI "IMAGENAME eq SurfaceTempAutomation_v1.0.0.exe" | find /I "SurfaceTempAutomation_v1.0.0.exe" >nul
 if not errorlevel 1 (
-    echo ERROR: SurfaceTempAutomation_v3.29.exe is currently running. Close it before building.
+    echo ERROR: SurfaceTempAutomation_v1.0.0.exe is currently running. Close it before building.
     goto :fail
 )
 if not exist "main.py" (
     echo ERROR: main.py not found.
+    goto :fail
+)
+if not exist "asset\temperature.ico" (
+    echo ERROR: asset\temperature.ico not found.
     goto :fail
 )
 python -c "import json, pathlib; json.loads(pathlib.Path('config/settings.json').read_text(encoding='utf-8'))" || goto :fail
